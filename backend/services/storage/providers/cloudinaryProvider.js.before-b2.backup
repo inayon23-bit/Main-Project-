@@ -1,0 +1,113 @@
+const cloudinary = require("../../../config/cloudinary");
+
+// Upload a private file to Cloudinary
+const upload = async (fileBuffer, options = {}) => {
+  if (!Buffer.isBuffer(fileBuffer) || fileBuffer.length === 0) {
+    throw new Error("Invalid or empty file buffer");
+  }
+
+  const {
+    folder = "pulse-telemedicine/private",
+    resourceType = "auto",
+    format,
+    ...extraOptions
+  } = options;
+
+  return new Promise((resolve, reject) => {
+    const uploadStream = cloudinary.uploader.upload_stream(
+      {
+        ...extraOptions,
+        folder,
+        resource_type: resourceType,
+        type: "authenticated",
+        ...(format ? { format } : {})
+      },
+      (error, result) => {
+        if (error) {
+          return reject(error);
+        }
+
+        if (!result || !result.public_id) {
+          return reject(
+            new Error("Cloudinary returned invalid upload metadata")
+          );
+        }
+
+        resolve({
+          provider: "cloudinary",
+          key: result.public_id,
+          providerAssetId: result.asset_id || "",
+          resourceType: result.resource_type || resourceType,
+          accessType: result.type || "authenticated",
+          format: result.format || "",
+          bytes: result.bytes || 0
+        });
+      }
+    );
+
+    uploadStream.end(fileBuffer);
+  });
+};
+
+// Delete a private file from Cloudinary
+const remove = async (file) => {
+  if (!file || file.provider !== "cloudinary" || !file.key) {
+    throw new Error("Invalid Cloudinary file reference");
+  }
+
+  const result = await cloudinary.uploader.destroy(file.key, {
+    resource_type: file.resourceType || "raw",
+    type: file.accessType || "authenticated",
+    invalidate: true
+  });
+
+  if (!result || !["ok", "not found"].includes(result.result)) {
+    throw new Error("Cloudinary file deletion was not confirmed");
+  }
+
+  return result;
+};
+
+// Generate a temporary private download URL
+const createTemporaryAccessUrl = (file, expiresInSeconds = 300) => {
+  if (
+    !file ||
+    file.provider !== "cloudinary" ||
+    !file.key ||
+    !file.format
+  ) {
+    throw new Error("Invalid Cloudinary file reference");
+  }
+
+  if (
+    !Number.isInteger(expiresInSeconds) ||
+    expiresInSeconds < 1 ||
+    expiresInSeconds > 3600
+  ) {
+    throw new Error("Invalid temporary URL expiry");
+  }
+
+  const expiresAt = Math.floor(Date.now() / 1000) + expiresInSeconds;
+
+  const url = cloudinary.utils.private_download_url(
+    file.key,
+    file.format,
+    {
+      resource_type: file.resourceType || "raw",
+      type: file.accessType || "authenticated",
+      expires_at: expiresAt,
+      attachment: false
+    }
+  );
+
+  return {
+    url,
+    expiresAt
+  };
+};
+
+module.exports = {
+  upload,
+  remove,
+  createTemporaryAccessUrl
+};

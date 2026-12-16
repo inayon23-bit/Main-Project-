@@ -1,0 +1,136 @@
+const { spawn } = require("child_process");
+const fs = require("fs/promises");
+const os = require("os");
+const path = require("path");
+
+const MAX_INPUT_SIZE = 5 * 1024 * 1024;
+const MAX_PROCESS_TIME = 60000;
+
+// Compress PDF while prioritizing document readability
+const compressPdf = async (fileBuffer) => {
+  if (
+    !Buffer.isBuffer(fileBuffer) ||
+    fileBuffer.length === 0
+  ) {
+    throw new Error("Invalid or empty PDF file");
+  }
+
+  if (fileBuffer.length > MAX_INPUT_SIZE) {
+    throw new Error("PDF exceeds the maximum allowed size");
+  }
+
+  if (fileBuffer.subarray(0, 5).toString() !== "%PDF-") {
+    throw new Error("Invalid PDF file signature");
+  }
+
+  let tempDir = null;
+
+  try {
+    tempDir = await fs.mkdtemp(
+      path.join(os.tmpdir(), "pulse-pdf-")
+    );
+
+    const inputPath = path.join(tempDir, "original.pdf");
+    const outputPath = path.join(tempDir, "compressed.pdf");
+
+    await fs.writeFile(inputPath, fileBuffer);
+
+    const args = [
+      "-dSAFER",
+      "-dBATCH",
+      "-dNOPAUSE",
+      "-dQUIET",
+      "-sDEVICE=pdfwrite",
+      "-dCompatibilityLevel=1.4",
+      "-dPDFSETTINGS=/printer",
+      "-dDetectDuplicateImages=true",
+      "-dCompressFonts=true",
+      "-dSubsetFonts=true",
+      "-dColorImageResolution=300",
+      "-dGrayImageResolution=300",
+      "-dMonoImageResolution=600",
+      `-sOutputFile=${outputPath}`,
+      inputPath
+    ];
+
+    await new Promise((resolve, reject) => {
+      const process = spawn("gs", args, {
+        stdio: ["ignore", "ignore", "pipe"]
+      });
+
+      let errorOutput = "";
+
+      const timeout = setTimeout(() => {
+        process.kill("SIGKILL");
+        reject(new Error("PDF compression timed out"));
+      }, MAX_PROCESS_TIME);
+
+      process.stderr.on("data", (data) => {
+        errorOutput += data.toString();
+
+        if (errorOutput.length > 8000) {
+          errorOutput = errorOutput.slice(-8000);
+        }
+      });
+
+      process.on("error", (error) => {
+        clearTimeout(timeout);
+        reject(error);
+      });
+
+      process.on("close", (code) => {
+        clearTimeout(timeout);
+
+        if (code === 0) {
+          resolve();
+        } else {
+          reject(
+            new Error(
+              `Ghostscript failed: ${errorOutput || code}`
+            )
+          );
+        }
+      });
+    });
+
+    const compressedBuffer = await fs.readFile(outputPath);
+
+    if (
+      compressedBuffer.length < 5 ||
+      compressedBuffer.subarray(0, 5).toString() !== "%PDF-"
+    ) {
+      throw new Error("Compressed PDF is invalid");
+    }
+
+    // Keep original if compression does not reduce file size
+    if (compressedBuffer.length >= fileBuffer.length) {
+      return {
+        buffer: fileBuffer,
+        originalSize: fileBuffer.length,
+        size: fileBuffer.length,
+        compressed: false,
+        targetReached: false
+      };
+    }
+
+    return {
+      buffer: compressedBuffer,
+      originalSize: fileBuffer.length,
+      size: compressedBuffer.length,
+      compressed: true,
+      targetReached: false
+    };
+
+  } finally {
+    if (tempDir) {
+      await fs.rm(tempDir, {
+        recursive: true,
+        force: true
+      });
+    }
+  }
+};
+
+module.exports = {
+  compressPdf
+};

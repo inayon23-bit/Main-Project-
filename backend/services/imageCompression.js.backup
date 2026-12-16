@@ -1,0 +1,121 @@
+
+const sharp = require("sharp");
+
+const TARGET_SIZE = 100 * 1024;
+const MAX_INPUT_PIXELS = 40_000_000;
+
+// Common supported image formats
+const ALLOWED_FORMATS = ["jpeg", "png", "webp"];
+
+// Create a safe Sharp instance
+const createImageProcessor = (fileBuffer) => {
+  if (!Buffer.isBuffer(fileBuffer) || fileBuffer.length === 0) {
+    throw new Error("Invalid or empty image file");
+  }
+
+  return sharp(fileBuffer, {
+    limitInputPixels: MAX_INPUT_PIXELS
+  });
+};
+
+// Document compression: preserve readable text
+const compressDocumentImage = async (fileBuffer) => {
+  const metadata = await createImageProcessor(fileBuffer).metadata();
+
+  if (
+    !metadata.format ||
+    !ALLOWED_FORMATS.includes(metadata.format) ||
+    !metadata.width ||
+    !metadata.height
+  ) {
+    throw new Error("Unsupported or invalid document image");
+  }
+
+  let width = Math.min(metadata.width, 3000);
+  let quality = 95;
+  let compressedBuffer;
+
+  for (let attempt = 0; attempt < 10; attempt++) {
+    compressedBuffer = await createImageProcessor(fileBuffer)
+      .rotate()
+      .resize({
+        width,
+        withoutEnlargement: true
+      })
+      .webp({
+        quality,
+        effort: 6
+      })
+      .toBuffer();
+
+    if (compressedBuffer.length <= TARGET_SIZE) {
+      break;
+    }
+
+    if (quality > 75) {
+      quality -= 5;
+    } else {
+      width = Math.max(500, Math.round(width * 0.9));
+    }
+  }
+
+  return {
+    buffer: compressedBuffer,
+    mimetype: "image/webp",
+    filename: "compressed-document.webp",
+    size: compressedBuffer.length,
+    targetReached: compressedBuffer.length <= TARGET_SIZE
+  };
+};
+
+// General image compression
+const compressImage = async (fileBuffer) => {
+  const metadata = await createImageProcessor(fileBuffer).metadata();
+
+  if (
+    !metadata.format ||
+    !ALLOWED_FORMATS.includes(metadata.format) ||
+    !metadata.width ||
+    !metadata.height
+  ) {
+    throw new Error("Unsupported or invalid image");
+  }
+
+  let width = Math.min(metadata.width, 2000);
+  let quality = 85;
+  let compressedBuffer;
+
+  for (let attempt = 0; attempt < 8; attempt++) {
+    compressedBuffer = await createImageProcessor(fileBuffer)
+      .rotate()
+      .resize({
+        width,
+        withoutEnlargement: true
+      })
+      .webp({
+        quality,
+        effort: 5
+      })
+      .toBuffer();
+
+    if (compressedBuffer.length <= TARGET_SIZE) {
+      break;
+    }
+
+    quality = Math.max(45, quality - 5);
+    width = Math.max(400, Math.round(width * 0.85));
+  }
+
+  return {
+    buffer: compressedBuffer,
+    mimetype: "image/webp",
+    filename: "compressed-image.webp",
+    size: compressedBuffer.length,
+    targetReached: compressedBuffer.length <= TARGET_SIZE
+  };
+};
+
+module.exports = {
+  compressImage,
+  compressDocumentImage
+};

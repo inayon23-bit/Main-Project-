@@ -1,0 +1,457 @@
+    password
+    } = req.body;
+
+    if (
+      !name ||
+      !degree ||
+      !bmdcNumber ||
+      !email ||
+      !whatsapp ||
+      !password
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "All required fields must be provided"
+      });
+    }
+
+    if (password.length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: "Password must be at least 8 characters"
+      });
+    }
+
+    const nidFile = req.files?.nidDocument?.[0];
+    const bmdcFile = req.files?.bmdcCertificate?.[0];
+
+    if (!nidFile || !bmdcFile) {
+      return res.status(400).json({
+        success: false,
+        message: "NID and BMDC documents are required"
+      });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedBMDC = bmdcNumber.trim();
+
+    const existingDoctor = await Doctor.findOne({
+      $or: [
+        { email: normalizedEmail },
+        { bmdcNumber: normalizedBMDC }
+      ]
+    });
+
+    if (existingDoctor) {
+      return res.status(409).json({
+        success: false,
+        message: "Email or BMDC number already registered"
+      });
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 12);
+
+    nidDocument = await uploadDocumentCopies(nidFile, "nid");
+
+    bmdcCertificate = await uploadDocumentCopies(
+      bmdcFile,
+      "bmdc"
+    );
+
+    const otp = generateOTP();
+
+    const doctor = new Doctor({
+      name: name.trim(),
+      degree: degree.trim(),
+      bmdcNumber: normalizedBMDC,
+      email: normalizedEmail,
+      whatsapp: whatsapp.trim(),
+      password: hashedPassword,
+      nidDocument,
+      bmdcCertificate,
+      isEmailVerified: false,
+      otpHash: hashOTP(otp),
+      otpExpiresAt: new Date(Date.now() + 5 * 60 * 1000),
+      otpAttempts: 0,
+      otpLastSentAt: new Date(),
+      approvalStatus: "pending",
+      isActive: false
+    });
+
+    await doctor.save();
+
+    try {
+      await sendOTPEmail(normalizedEmail, otp);
+    } catch (emailError) {
+      await Doctor.findByIdAndDelete(doctor._id);
+
+      await deletePrivateDocument(nidDocument);
+      await deletePrivateDocument(bmdcCertificate);
+
+      return res.status(500).json({
+        success: false,
+        message: "Unable to send verification email"
+      });
+    }
+
+    return res.status(201).json({
+      success: true,
+      message: "Registration successful. Please verify your email."
+    });
+
+  } catch (error) {
+    if (nidDocument) {
+      await deletePrivateDocument(nidDocument);
+    }
+
+    if (bmdcCertificate) {
+      await deletePrivateDocument(bmdcCertificate);
+    }
+
+    console.error("Doctor Registration Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Doctor registration failed"
+    });
+  }
+};
+
+// Verify Doctor OTP
+const verifyDoctorOTP = async (req, res) => {
+  try {
+    const { email, otp } = req.body;
+
+    if (!email || !otp) {
+      return res.status(400).json({
+        success: false,
+        message: "Email and OTP are required"
+      });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+
+    const doctor = await Doctor.findOne({
+      email: normalizedEmail
+    }).select("+otpHash");
+
+    if (!doctor) {
+      return res.status(404).json({
+        success: false,
+        message: "Doctor account not found"
+      });
+    }
+
+    if (doctor.isEmailVerified) {
+      return res.status(400).json({
+        success: false,
+        message: "Email is already verified"
+      });
+    }
+
+    if (!doctor.otpHash || !doctor.otpExpiresAt) {
+      return res.status(400).json({
+        success: false,
+        message: "OTP not found. Please register again."
+      });
+    }
+
+    if (doctor.otpAttempts >= 5) {
+      return res.status(429).json({
+        success: false,
+        message: "Maximum OTP attempts exceeded"
+      });
+    }
+
+    if (doctor.otpExpiresAt < new Date()) {
+      return res.status(400).json({
+        success: false,
+        message: "OTP has expired"
+      });
+    }
+
+    doctor.otpAttempts += 1;
+
+    if (hashOTP(otp) !== doctor.otpHash) {
+      await doctor.save();
+
+      return res.status(400).json({
+        success: false,
+        message: "Invalid OTP"
+      });
+    }
+
+    doctor.isEmailVerified = true;
+    doctor.otpHash = null;
+    doctor.otpExpiresAt = null;
+    doctor.otpAttempts = 0;
+
+    await doctor.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Email verified successfully. Waiting for admin approval."
+    });
+
+  } catch (error) {
+    console.error("OTP Verification Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "OTP verification failed"
+    });
+  }
+};
+
+// Hub Login
+const loginHub = async (req, res) => {
+  try {
+    const { username, password } = req.body;
+
+    if (!username || !password) {
+      return res.status(400).json({
+        success: false,
+        message: "Username and password are required"
+      });
+    }
+
+    const normalizedUsername = username.trim().toLowerCase();
+
+    const hub = await Hub.findOne({
+      username: normalizedUsername
+    }).select("+password");
+
+    if (!hub) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid username or password"
+      });
+    }
+
+    if (!hub.isActive) {
+      return res.status(403).json({
+        success: false,
+        message: "Hub account is inactive"
+      });
+    }
+
+    const isPasswordValid = await bcrypt.compare(
+      password,
+      hub.password
+    );
+
+    if (!isPasswordValid) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid username or password"
+      });
+    }
+
+    if (!process.env.JWT_SECRET) {
+      return res.status(500).json({
+        success: false,
+        message: "Server authentication is not configured"
+      });
+    }
+
+    const token = jwt.sign(
+      {
+        id: hub._id,
+        role: "hub"
+      },
+      process.env.JWT_SECRET,
+      {
+        expiresIn: "7d"
+      }
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Hub login successful",
+      token,
+      hub: {
+        id: hub._id,
+        name: hub.name,
+        username: hub.username,
+        address: hub.address,
+        location: hub.location
+      }
+    });
+
+  } catch (error) {
+    console.error("Hub Login Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Hub login failed"
+    });
+  }
+};
+
+// Request Admin Login OTP
+const requestAdminOTP = async (req, res) => {
+  try {
+    const otp = generateOTP();
+
+    const admin = await Admin.findOneAndUpdate(
+      { email: ADMIN_EMAIL },
+      {
+        $set: {
+          otpHash: hashOTP(otp),
+          otpExpiresAt: new Date(Date.now() + 5 * 60 * 1000),
+          otpAttempts: 0
+        }
+      },
+      {
+        new: true,
+        upsert: true,
+        setDefaultsOnInsert: true
+      }
+    );
+
+    try {
+      await sendOTPEmail(ADMIN_EMAIL, otp);
+    } catch (emailError) {
+      console.error("ADMIN EMAIL ERROR:", emailError);
+
+      admin.otpHash = null;
+      admin.otpExpiresAt = null;
+      admin.otpAttempts = 0;
+      await admin.save();
+
+      return res.status(500).json({
+        success: false,
+        message: "Unable to send Admin verification email"
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Admin OTP sent successfully"
+    });
+
+  } catch (error) {
+    console.error("Admin OTP Request Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to request Admin OTP"
+    });
+  }
+};
+
+// Verify Admin Login OTP
+const verifyAdminOTP = async (req, res) => {
+  try {
+    const { otp } = req.body || {};
+
+    if (
+      typeof otp !== "string" ||
+      !/^\d{6}$/.test(otp)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "A valid 6-digit OTP is required"
+      });
+    }
+
+    const admin = await Admin.findOne({
+      email: ADMIN_EMAIL
+    }).select("+otpHash");
+
+    if (!admin || !admin.isActive) {
+      return res.status(401).json({
+        success: false,
+        message: "Admin account not found or inactive"
+      });
+    }
+
+    if (!admin.otpHash || !admin.otpExpiresAt) {
+      return res.status(400).json({
+        success: false,
+        message: "Please request a new OTP"
+      });
+    }
+
+    if (admin.otpAttempts >= 5) {
+      return res.status(429).json({
+        success: false,
+        message: "Maximum OTP attempts exceeded. Request a new OTP."
+      });
+    }
+
+    if (admin.otpExpiresAt < new Date()) {
+      admin.otpHash = null;
+      admin.otpExpiresAt = null;
+      admin.otpAttempts = 0;
+      await admin.save();
+
+      return res.status(400).json({
+        success: false,
+        message: "OTP has expired. Please request a new OTP."
+      });
+    }
+
+    admin.otpAttempts += 1;
+
+    if (hashOTP(otp) !== admin.otpHash) {
+      await admin.save();
+
+      return res.status(400).json({
+        success: false,
+        message: "Invalid OTP"
+      });
+    }
+
+    if (!process.env.JWT_SECRET) {
+      return res.status(500).json({
+        success: false,
+        message: "Server authentication is not configured"
+      });
+    }
+
+    admin.otpHash = null;
+    admin.otpExpiresAt = null;
+    admin.otpAttempts = 0;
+    admin.lastLoginAt = new Date();
+
+    await admin.save();
+
+    const token = jwt.sign(
+      {
+        id: admin._id,
+        role: "admin"
+      },
+      process.env.JWT_SECRET,
+      {
+        expiresIn: "7d"
+      }
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Admin login successful",
+      token,
+      admin: {
+        id: admin._id,
+        email: admin.email
+      }
+    });
+
+  } catch (error) {
+    console.error("Admin OTP Verification Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Admin login failed"
+    });
+  }
+};
+
+module.exports = {
+  registerDoctor,
+  verifyDoctorOTP,
+  loginHub,
+  requestAdminOTP,
+  verifyAdminOTP
+};

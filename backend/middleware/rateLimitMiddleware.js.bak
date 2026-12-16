@@ -1,0 +1,70 @@
+
+const rateLimit = require("express-rate-limit");
+
+// Doctor registration limit
+const doctorRegistrationLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many registration attempts. Please try again later."
+  }
+});
+
+// Doctor OTP verification limit
+const doctorOtpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many OTP verification attempts. Please try again later."
+  }
+});
+
+// Hub login limit
+const hubLoginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many login attempts. Please try again later."
+  }
+});
+
+// Admin OTP request limit
+const adminOtpRequestLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 3,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many Admin OTP requests. Please try again later."
+  }
+});
+
+// Admin OTP verification limit
+const adminOtpVerifyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many Admin OTP verification attempts. Please try again later."
+  }
+});
+
+module.exports = {
+  doctorRegistrationLimiter,
+  doctorOtpLimiter,
+  hubLoginLimiter,
+  adminOtpRequestLimiter,
+  adminOtpVerifyLimiter
+};

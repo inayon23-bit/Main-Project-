@@ -1,0 +1,550 @@
+require("dotenv").config();
+
+const mongoose = require("mongoose");
+
+const Doctor = require("../models/Doctor");
+const Test = require("../models/Test");
+const MasterSuggestion = require("../models/MasterSuggestion");
+
+const {
+  submitTestSuggestion,
+  getTests,
+  addTest,
+  getPendingTestSuggestions,
+  reviewTestSuggestion
+} = require("../controllers/testController");
+
+function mockResponse() {
+  return {
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(data) {
+      this.body = data;
+      return this;
+    }
+  };
+}
+
+async function call(handler, req) {
+  const res = mockResponse();
+  await handler(req, res);
+  return res;
+}
+
+async function main() {
+  const suffix = Date.now().toString();
+
+  let doctor;
+  const testIds = [];
+  const suggestionIds = [];
+
+  try {
+    if (!process.env.MONGODB_URI) {
+      throw new Error("MONGODB_URI is missing");
+    }
+
+    await mongoose.connect(process.env.MONGODB_URI);
+    console.log("MONGODB CONNECTION: PASS");
+
+    const documentData = {
+      original: {
+        public_id: `test-investigation-${suffix}`,
+        resource_type: "raw",
+        type: "test"
+      }
+    };
+
+    doctor = await Doctor.create({
+      name: "TEST Investigation Doctor",
+      degree: "MBBS",
+      bmdcNumber: `TEST-INV-${suffix}`,
+      email: `test_investigation_${suffix}@example.com`,
+      whatsapp: "000000002",
+      password: "TestPassword123",
+      bmdcCertificate: documentData,
+      nidDocument: documentData,
+      approvalStatus: "approved",
+      isActive: true
+    });
+
+    const doctorUser = {
+      id: String(doctor._id),
+      _id: doctor._id,
+      role: "doctor"
+    };
+
+    const adminUser = {
+      id: String(new mongoose.Types.ObjectId()),
+      role: "admin"
+    };
+
+    console.log("TEST DOCTOR CREATED: PASS");
+
+    // 1. Non-doctor cannot submit a suggestion
+    let result = await call(submitTestSuggestion, {
+      user: { role: "hub" },
+      body: {}
+    });
+
+    if (result.statusCode !== 403) {
+      throw new Error("Non-doctor suggestion access was not blocked");
+    }
+
+    console.log("NON-DOCTOR SUGGESTION BLOCK: PASS");
+
+    // 2. Test name is required
+    result = await call(submitTestSuggestion, {
+      user: doctorUser,
+      body: {}
+    });
+
+    if (result.statusCode !== 400) {
+      throw new Error("Missing test name was not rejected");
+    }
+
+    console.log("REQUIRED TEST NAME: PASS");
+
+    // 3. Doctor submits a new test suggestion
+    const suggestedName = `TEST Suggested Investigation ${suffix}`;
+
+    result = await call(submitTestSuggestion, {
+      user: doctorUser,
+      body: {
+        testName: suggestedName,
+        category: "Blood",
+        description: "Test description",
+        preparationInstructions: "Fasting required"
+      }
+    });
+
+    if (result.statusCode !== 201 || !result.body.suggestionId) {
+      throw new Error("Doctor test suggestion failed");
+    }
+
+    const suggestionId = result.body.suggestionId;
+    suggestionIds.push(suggestionId);
+
+    const savedSuggestion = await MasterSuggestion.findById(suggestionId);
+
+    if (
+      !savedSuggestion ||
+      savedSuggestion.type !== "test" ||
+      savedSuggestion.status !== "pending" ||
+      savedSuggestion.details.category !== "Blood" ||
+      savedSuggestion.details.preparationInstructions !== "Fasting required"
+    ) {
+      throw new Error("Test suggestion was not saved correctly");
+    }
+
+    console.log("DOCTOR TEST SUGGESTION: PASS");
+
+    // 4. Duplicate pending suggestion
+    result = await call(submitTestSuggestion, {
+      user: doctorUser,
+      body: { testName: suggestedName }
+    });
+
+    if (
+      result.statusCode !== 200 ||
+      String(result.body.suggestionId) !== String(suggestionId)
+    ) {
+      throw new Error("Duplicate pending suggestion was not detected");
+    }
+
+    console.log("DUPLICATE PENDING SUGGESTION: PASS");
+
+    // 5. Existing approved test
+    const existingTest = await Test.create({
+      testName: `TEST Existing Investigation ${suffix}`,
+      category: "Blood",
+      isApproved: true,
+      isActive: true
+    });
+
+    testIds.push(existingTest._id);
+
+    result = await call(submitTestSuggestion, {
+      user: doctorUser,
+      body: {
+        testName: `test existing investigation ${suffix}`
+      }
+    });
+
+    if (
+      result.statusCode !== 200 ||
+      !result.body.message.includes("already approved")
+    ) {
+      throw new Error("Existing approved test was not detected");
+    }
+
+    console.log("EXISTING APPROVED TEST: PASS");
+
+    // 6. Create records for list filtering
+    const approvedActive = await Test.create({
+      testName: `TEST Alpha Investigation ${suffix}`,
+      category: "Blood",
+      isApproved: true,
+      isActive: true
+    });
+
+    const pendingActive = await Test.create({
+      testName: `TEST Beta Investigation ${suffix}`,
+      category: "Urine",
+      isApproved: false,
+      isActive: true
+    });
+
+    const approvedInactive = await Test.create({
+      testName: `TEST Gamma Investigation ${suffix}`,
+      category: "Imaging",
+      isApproved: true,
+      isActive: false
+    });
+
+    testIds.push(
+      approvedActive._id,
+      pendingActive._id,
+      approvedInactive._id
+    );
+
+    // 7. Unauthorized list access
+    result = await call(getTests, {
+      user: { role: "hub" },
+      query: {}
+    });
+
+    if (result.statusCode !== 403) {
+      throw new Error("Unauthorized test list access was not blocked");
+    }
+
+    console.log("TEST LIST ACCESS CONTROL: PASS");
+
+    // 8. Doctor sees approved and active tests only
+    result = await call(getTests, {
+      user: doctorUser,
+      query: {}
+    });
+
+    if (
+      result.statusCode !== 200 ||
+      result.body.tests.some(item => !item.isApproved || !item.isActive) ||
+      !result.body.tests.some(
+        item => String(item._id) === String(approvedActive._id)
+      ) ||
+      result.body.tests.some(
+        item =>
+          String(item._id) === String(pendingActive._id) ||
+          String(item._id) === String(approvedInactive._id)
+      )
+    ) {
+      throw new Error("Doctor test visibility rules failed");
+    }
+
+    console.log("DOCTOR APPROVED TEST FILTER: PASS");
+
+    // 9. Admin pending filter
+    result = await call(getTests, {
+      user: adminUser,
+      query: { status: "pending" }
+    });
+
+    if (
+      result.statusCode !== 200 ||
+      !result.body.tests.some(
+        item => String(item._id) === String(pendingActive._id)
+      )
+    ) {
+      throw new Error("Admin pending test filter failed");
+    }
+
+    console.log("ADMIN PENDING TEST FILTER: PASS");
+
+    // 10. Admin approved filter
+    result = await call(getTests, {
+      user: adminUser,
+      query: { status: "approved" }
+    });
+
+    if (
+      result.statusCode !== 200 ||
+      !result.body.tests.some(
+        item => String(item._id) === String(approvedActive._id)
+      )
+    ) {
+      throw new Error("Admin approved test filter failed");
+    }
+
+    console.log("ADMIN APPROVED TEST FILTER: PASS");
+
+    // 11. Admin inactive filter
+    result = await call(getTests, {
+      user: adminUser,
+      query: { active: "false" }
+    });
+
+    if (
+      result.statusCode !== 200 ||
+      !result.body.tests.some(
+        item => String(item._id) === String(approvedInactive._id)
+      )
+    ) {
+      throw new Error("Admin inactive test filter failed");
+    }
+
+    console.log("ADMIN INACTIVE TEST FILTER: PASS");
+
+    // 12. Test search
+    result = await call(getTests, {
+      user: adminUser,
+      query: { search: `Alpha Investigation ${suffix}` }
+    });
+
+    if (
+      result.statusCode !== 200 ||
+      !result.body.tests.some(
+        item => String(item._id) === String(approvedActive._id)
+      )
+    ) {
+      throw new Error("Test search failed");
+    }
+
+    console.log("TEST SEARCH: PASS");
+
+    // 13. Doctor cannot add a test directly
+    result = await call(addTest, {
+      user: doctorUser,
+      body: { testName: `TEST Unauthorized ${suffix}` }
+    });
+
+    if (result.statusCode !== 403) {
+      throw new Error("Doctor was able to add a test directly");
+    }
+
+    console.log("DOCTOR DIRECT ADD BLOCK: PASS");
+
+    // 14. Admin adds a test
+    result = await call(addTest, {
+      user: adminUser,
+      body: {
+        testName: `TEST Admin Added ${suffix}`,
+        category: "Blood",
+        description: "Admin test",
+        preparationInstructions: "No special preparation"
+      }
+    });
+
+    if (result.statusCode !== 201 || !result.body.test) {
+      throw new Error("Admin test creation failed");
+    }
+
+    testIds.push(result.body.test._id);
+
+    const adminTest = await Test.findById(result.body.test._id);
+
+    if (!adminTest || !adminTest.isApproved || !adminTest.isActive) {
+      throw new Error("Admin test was not approved and activated");
+    }
+
+    console.log("ADMIN TEST CREATION: PASS");
+
+    // 15. Duplicate Admin test
+    result = await call(addTest, {
+      user: adminUser,
+      body: {
+        testName: `test admin added ${suffix}`
+      }
+    });
+
+    if (result.statusCode !== 409) {
+      throw new Error("Duplicate Admin test was not blocked");
+    }
+
+    console.log("DUPLICATE ADMIN TEST BLOCK: PASS");
+
+    // 16. Only Admin can view pending suggestions
+    result = await call(getPendingTestSuggestions, {
+      user: doctorUser
+    });
+
+    if (result.statusCode !== 403) {
+      throw new Error("Doctor accessed Admin pending suggestions");
+    }
+
+    console.log("PENDING SUGGESTION ACCESS CONTROL: PASS");
+
+    result = await call(getPendingTestSuggestions, {
+      user: adminUser
+    });
+
+    if (
+      result.statusCode !== 200 ||
+      !result.body.suggestions.some(
+        item => String(item._id) === String(suggestionId)
+      )
+    ) {
+      throw new Error("Admin pending suggestion list failed");
+    }
+
+    console.log("ADMIN PENDING SUGGESTION LIST: PASS");
+
+    // 17. Invalid review status
+    result = await call(reviewTestSuggestion, {
+      user: adminUser,
+      params: { suggestionId },
+      body: { status: "waiting" }
+    });
+
+    if (result.statusCode !== 400) {
+      throw new Error("Invalid review status was accepted");
+    }
+
+    console.log("INVALID REVIEW STATUS BLOCK: PASS");
+
+    // 18. Admin approves the suggestion
+    result = await call(reviewTestSuggestion, {
+      user: adminUser,
+      params: { suggestionId },
+      body: {
+        status: "approved",
+        reviewNote: "Test approval"
+      }
+    });
+
+    if (result.statusCode !== 200) {
+      throw new Error("Admin test suggestion approval failed");
+    }
+
+    const approvedSuggestionTest = await Test.findOne({
+      testName: suggestedName
+    });
+
+    const reviewedSuggestion = await MasterSuggestion.findById(suggestionId);
+
+    if (
+      !approvedSuggestionTest ||
+      !approvedSuggestionTest.isApproved ||
+      !approvedSuggestionTest.isActive ||
+      !reviewedSuggestion ||
+      reviewedSuggestion.status !== "approved" ||
+      String(reviewedSuggestion.reviewedBy) !== String(adminUser.id) ||
+      reviewedSuggestion.reviewNote !== "Test approval"
+    ) {
+      throw new Error("Approved test suggestion was not processed correctly");
+    }
+
+    testIds.push(approvedSuggestionTest._id);
+
+    console.log("ADMIN APPROVE TEST SUGGESTION: PASS");
+
+    // 19. Repeated review must be blocked
+    result = await call(reviewTestSuggestion, {
+      user: adminUser,
+      params: { suggestionId },
+      body: { status: "rejected" }
+    });
+
+    if (result.statusCode !== 404) {
+      throw new Error("Already reviewed suggestion was accepted again");
+    }
+
+    console.log("REPEATED REVIEW BLOCK: PASS");
+
+    // 20. Create a second suggestion for rejection
+    result = await call(submitTestSuggestion, {
+      user: doctorUser,
+      body: {
+        testName: `TEST Rejected Investigation ${suffix}`,
+        category: "Urine"
+      }
+    });
+
+    if (result.statusCode !== 201) {
+      throw new Error("Second test suggestion failed");
+    }
+
+    const rejectedSuggestionId = result.body.suggestionId;
+    suggestionIds.push(rejectedSuggestionId);
+
+    // 21. Admin rejects the suggestion
+    result = await call(reviewTestSuggestion, {
+      user: adminUser,
+      params: { suggestionId: rejectedSuggestionId },
+      body: {
+        status: "rejected",
+        reviewNote: "Test rejection"
+      }
+    });
+
+    if (result.statusCode !== 200) {
+      throw new Error("Admin test suggestion rejection failed");
+    }
+
+    const rejectedSuggestion = await MasterSuggestion.findById(
+      rejectedSuggestionId
+    );
+
+    const rejectedTest = await Test.findOne({
+      testName: `TEST Rejected Investigation ${suffix}`
+    });
+
+    if (
+      !rejectedSuggestion ||
+      rejectedSuggestion.status !== "rejected" ||
+      rejectedSuggestion.reviewNote !== "Test rejection" ||
+      rejectedTest
+    ) {
+      throw new Error("Rejected suggestion was incorrectly processed");
+    }
+
+    console.log("ADMIN REJECT TEST SUGGESTION: PASS");
+
+    console.log("FINAL RESULT: ALL TESTS PASSED");
+
+  } catch (error) {
+    console.error("TEST FAILED:", error.message);
+    process.exitCode = 1;
+
+  } finally {
+    try {
+      if (suggestionIds.length) {
+        await MasterSuggestion.deleteMany({
+          _id: { $in: suggestionIds }
+        });
+      }
+
+      if (doctor) {
+        await MasterSuggestion.deleteMany({
+          type: "test",
+          suggestedBy: doctor._id,
+          name: { $regex: "^TEST " }
+        });
+      }
+
+      if (testIds.length) {
+        await Test.deleteMany({
+          _id: { $in: testIds }
+        });
+      }
+
+      if (doctor) {
+        await Doctor.deleteOne({ _id: doctor._id });
+      }
+
+      console.log("TEMP TEST DATA CLEANUP: DONE");
+
+    } catch (cleanupError) {
+      console.error("CLEANUP ERROR:", cleanupError.message);
+      process.exitCode = 1;
+    }
+
+    if (mongoose.connection.readyState !== 0) {
+      await mongoose.disconnect();
+    }
+  }
+}
+
+main();

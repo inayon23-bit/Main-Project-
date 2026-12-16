@@ -1,0 +1,343 @@
+const Medicine = require("../models/Medicine");
+const MasterSuggestion = require("../models/MasterSuggestion");
+
+// Doctor নতুন ওষুধের প্রস্তাব পাঠাবেন
+const submitMedicineSuggestion = async (req, res) => {
+  try {
+    if (req.user.role !== "doctor") {
+      return res.status(403).json({
+        success: false,
+        message: "Only doctors can suggest medicines"
+      });
+    }
+
+    const {
+      brandName,
+      genericName,
+      strength,
+      dosageOptions,
+      mealInstructions,
+      dosageForm
+    } = req.body;
+
+    if (!brandName || !genericName) {
+      return res.status(400).json({
+        success: false,
+        message: "Brand name and generic name are required"
+      });
+    }
+
+    const cleanBrand = brandName.trim();
+    const cleanGeneric = genericName.trim();
+    const cleanStrength = (strength || "").trim();
+
+    const existingMedicines = await Medicine.find({
+      isApproved: true,
+      isActive: true
+    });
+
+    const existing = existingMedicines.find(item =>
+      item.brandName.toLowerCase() === cleanBrand.toLowerCase() &&
+      item.genericName.toLowerCase() === cleanGeneric.toLowerCase() &&
+      (item.strength || "") === cleanStrength
+    );
+
+    if (existing) {
+      return res.status(200).json({
+        success: true,
+        message: "This medicine is already approved",
+        medicine: existing
+      });
+    }
+
+    const doctorId = req.user.id || req.user._id;
+
+    const pending = await MasterSuggestion.findOne({
+      type: "medicine",
+      status: "pending",
+      suggestedBy: doctorId,
+      name: cleanBrand,
+      "details.genericName": cleanGeneric,
+      "details.strength": cleanStrength
+    });
+
+    if (pending) {
+      return res.status(200).json({
+        success: true,
+        message: "This medicine suggestion is already pending",
+        suggestionId: pending._id
+      });
+    }
+
+    const suggestion = await MasterSuggestion.create({
+      type: "medicine",
+      name: cleanBrand,
+      details: {
+        brandName: cleanBrand,
+        genericName: cleanGeneric,
+        strength: cleanStrength,
+        dosageOptions: Array.isArray(dosageOptions) ? dosageOptions : [],
+        mealInstructions: Array.isArray(mealInstructions) ? mealInstructions : [],
+        dosageForm: dosageForm || "other"
+      },
+      suggestedBy: doctorId
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: "Medicine suggestion sent to admin",
+      suggestionId: suggestion._id
+    });
+  } catch (error) {
+    console.error("Medicine suggestion error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to save medicine suggestion"
+    });
+  }
+};
+
+// ওষুধের তালিকা দেখা ও সার্চ
+const getMedicines = async (req, res) => {
+  try {
+    if (!["admin", "doctor"].includes(req.user.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Access denied"
+      });
+    }
+
+    const filter = {};
+
+    if (req.user.role === "doctor") {
+      filter.isApproved = true;
+      filter.isActive = true;
+    } else {
+      if (req.query.status === "pending") {
+        filter.isApproved = false;
+      }
+
+      if (req.query.status === "approved") {
+        filter.isApproved = true;
+      }
+
+      if (req.query.active === "true") {
+        filter.isActive = true;
+      }
+
+      if (req.query.active === "false") {
+        filter.isActive = false;
+      }
+    }
+
+    if (req.query.search) {
+      const search = req.query.search.trim();
+
+      filter.$or = [
+        { brandName: { $regex: search, $options: "i" } },
+        { genericName: { $regex: search, $options: "i" } }
+      ];
+    }
+
+    const medicines = await Medicine.find(filter)
+      .sort({ brandName: 1 });
+
+    return res.status(200).json({
+      success: true,
+      count: medicines.length,
+      medicines
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Unable to load medicines"
+    });
+  }
+};
+
+// Admin সরাসরি নতুন ওষুধ যোগ করবেন
+const addMedicine = async (req, res) => {
+  try {
+    if (req.user.role !== "admin") {
+      return res.status(403).json({
+        success: false,
+        message: "Only admin can add medicines"
+      });
+    }
+
+    const {
+      brandName,
+      genericName,
+      strength,
+      dosageOptions,
+      mealInstructions,
+      dosageForm
+    } = req.body;
+
+    if (!brandName || !genericName) {
+      return res.status(400).json({
+        success: false,
+        message: "Brand name and generic name are required"
+      });
+    }
+
+    const medicine = await Medicine.create({
+      brandName: brandName.trim(),
+      genericName: genericName.trim(),
+      strength: strength || "",
+      dosageOptions: Array.isArray(dosageOptions) ? dosageOptions : [],
+      mealInstructions: Array.isArray(mealInstructions) ? mealInstructions : [],
+      dosageForm: dosageForm || "other",
+      isApproved: true,
+      isActive: true
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: "Medicine added successfully",
+      medicine
+    });
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: "This medicine already exists"
+      });
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to add medicine"
+    });
+  }
+};
+
+// Admin pending প্রস্তাবগুলো দেখবেন
+const getPendingMedicineSuggestions = async (req, res) => {
+  try {
+    if (req.user.role !== "admin") {
+      return res.status(403).json({
+        success: false,
+        message: "Admin access required"
+      });
+    }
+
+    const suggestions = await MasterSuggestion.find({
+      type: "medicine",
+      status: "pending"
+    })
+      .populate("suggestedBy", "name degree email")
+      .sort({ createdAt: -1 });
+
+    return res.status(200).json({
+      success: true,
+      count: suggestions.length,
+      suggestions
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Unable to load medicine suggestions"
+    });
+  }
+};
+
+// Admin প্রস্তাব অনুমোদন বা বাতিল করবেন
+const reviewMedicineSuggestion = async (req, res) => {
+  try {
+    if (req.user.role !== "admin") {
+      return res.status(403).json({
+        success: false,
+        message: "Admin access required"
+      });
+    }
+
+    const { status, reviewNote } = req.body;
+
+    if (!["approved", "rejected"].includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: "Status must be approved or rejected"
+      });
+    }
+
+    const suggestion = await MasterSuggestion.findOne({
+      _id: req.params.suggestionId,
+      type: "medicine",
+      status: "pending"
+    });
+
+    if (!suggestion) {
+      return res.status(404).json({
+        success: false,
+        message: "Pending medicine suggestion not found"
+      });
+    }
+
+    if (status === "approved") {
+      const details = suggestion.details || {};
+
+      if (!details.brandName || !details.genericName) {
+        return res.status(400).json({
+          success: false,
+          message: "Medicine details are incomplete"
+        });
+      }
+
+      let medicine = await Medicine.findOne({
+        brandName: details.brandName,
+        genericName: details.genericName,
+        strength: details.strength || ""
+      });
+
+      if (medicine) {
+        medicine.isApproved = true;
+        medicine.isActive = true;
+        medicine.dosageOptions = details.dosageOptions || medicine.dosageOptions;
+        medicine.mealInstructions = details.mealInstructions || medicine.mealInstructions;
+        medicine.dosageForm = details.dosageForm || medicine.dosageForm;
+        await medicine.save();
+      } else {
+        await Medicine.create({
+          brandName: details.brandName,
+          genericName: details.genericName,
+          strength: details.strength || "",
+          dosageOptions: details.dosageOptions || [],
+          mealInstructions: details.mealInstructions || [],
+          dosageForm: details.dosageForm || "other",
+          isApproved: true,
+          isActive: true
+        });
+      }
+    }
+
+    suggestion.status = status;
+    suggestion.reviewedBy = req.user.id || req.user._id;
+    suggestion.reviewedAt = new Date();
+    suggestion.reviewNote = reviewNote || "";
+
+    await suggestion.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Medicine suggestion " + status,
+      suggestion
+    });
+  } catch (error) {
+    console.error("Medicine review error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to review medicine suggestion"
+    });
+  }
+};
+
+module.exports = {
+  submitMedicineSuggestion,
+  getMedicines,
+  addMedicine,
+  getPendingMedicineSuggestions,
+  reviewMedicineSuggestion
+};

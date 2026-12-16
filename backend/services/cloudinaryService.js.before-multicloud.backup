@@ -1,0 +1,245 @@
+
+const crypto = require("crypto");
+
+const storageService = require("./storage/storageService");
+
+const {
+  compressImage,
+  compressDocumentImage
+} = require("./imageCompression");
+
+const { compressPdf } = require("./pdfCompression");
+
+// Convert provider-independent metadata to legacy Cloudinary format
+const formatLegacyFile = (file) => {
+  if (!file) return null;
+
+  return {
+    public_id: file.key,
+    asset_id: file.providerAssetId || "",
+    resource_type: file.resourceType || "raw",
+    type: file.accessType || "authenticated",
+    format: file.format || "",
+    bytes: file.bytes || 0
+  };
+};
+
+// Upload through the provider-independent storage layer
+const uploadPrivateFile = async (fileBuffer, options = {}) => {
+  if (!Buffer.isBuffer(fileBuffer) || fileBuffer.length === 0) {
+    throw new Error("Invalid or empty file buffer");
+  }
+
+  const {
+    folder = "pulse-telemedicine/private",
+    resource_type = "auto",
+    ...extraOptions
+  } = options;
+
+  const uploaded = await storageService.uploadFile(fileBuffer, {
+    ...extraOptions,
+    folder,
+    resourceType: resource_type
+  });
+
+  return formatLegacyFile(uploaded);
+};
+
+// Delete a file through its original storage provider
+const deletePrivateFile = async (file) => {
+  if (!file) return;
+
+  const storageReference = file.provider && file.key
+    ? file
+    : {
+        provider: "cloudinary",
+        key: file.public_id,
+        providerAssetId: file.asset_id || "",
+        resourceType: file.resource_type || "raw",
+        accessType: file.type || "authenticated",
+        format: file.format || "",
+        bytes: file.bytes || 0
+      };
+
+  if (!storageReference.key) return;
+
+  return storageService.deleteFile(storageReference);
+};
+
+// Upload original document and optional compressed image copy
+const uploadDocumentCopies = async (file, documentType) => {
+  if (!file || !Buffer.isBuffer(file.buffer) || file.buffer.length === 0) {
+    throw new Error("Document file is required");
+  }
+
+  const allowedTypes = ["nid", "bmdc"];
+
+  if (!allowedTypes.includes(documentType)) {
+    throw new Error("Invalid document type");
+  }
+
+  const folder = `pulse-telemedicine/private/${documentType}`;
+
+  const original = await uploadPrivateFile(file.buffer, {
+    folder: `${folder}/original`,
+    resource_type:
+      file.mimetype === "application/pdf" ? "raw" : "image"
+  });
+
+  let compressed = null;
+
+  if (file.mimetype.startsWith("image/")) {
+    try {
+      const result = await compressDocumentImage(file.buffer);
+
+      if (
+        Buffer.isBuffer(result.buffer) &&
+        result.buffer.length > 0 &&
+        result.buffer.length < file.buffer.length
+      ) {
+        compressed = await uploadPrivateFile(result.buffer, {
+          folder: `${folder}/compressed`,
+          resource_type: "image",
+          format: "webp"
+        });
+      }
+    } catch (error) {
+      console.error(
+        "Document compression failed. Original retained:",
+        error.message
+      );
+    }
+  }
+
+  return { original, compressed };
+};
+
+// Upload ONLY the verified optimized patient reference file
+const uploadVisitFile = async (file, options = {}) => {
+  if (!file || !Buffer.isBuffer(file.buffer) || file.buffer.length === 0) {
+    throw new Error("Patient file is required");
+  }
+
+  const allowedMimeTypes = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "application/pdf"
+  ];
+
+  if (!allowedMimeTypes.includes(file.mimetype)) {
+    throw new Error("Unsupported patient file type");
+  }
+
+  const fileCategory = options.fileCategory || "report";
+
+  if (!["report", "prescription", "other"].includes(fileCategory)) {
+    throw new Error("Invalid file category");
+  }
+
+  const isPdf = file.mimetype === "application/pdf";
+
+  // Optimize in memory; do not upload the original file
+  const result = isPdf
+    ? await compressPdf(file.buffer)
+    : await compressDocumentImage(file.buffer);
+
+  if (
+    !result ||
+    !Buffer.isBuffer(result.buffer) ||
+    result.buffer.length === 0 ||
+    result.verified !== true
+  ) {
+    throw new Error("Patient file optimization or verification failed");
+  }
+
+  const optimizedMimeType = isPdf
+    ? "application/pdf"
+    : "image/webp";
+
+  const checksumSha256 = crypto
+    .createHash("sha256")
+    .update(result.buffer)
+    .digest("hex");
+
+  const folder =
+    `pulse-telemedicine/private/patient-visits/${options.visitId || "unassigned"}`;
+
+  // Store only the optimized copy through the active storage provider
+  const uploaded = await storageService.uploadFile(result.buffer, {
+    folder,
+    resourceType: isPdf ? "raw" : "image",
+    ...(!isPdf ? { format: "webp" } : {})
+  });
+
+  // Verify the storage provider's returned metadata
+  if (
+    !uploaded ||
+    !uploaded.provider ||
+    !uploaded.key ||
+    uploaded.bytes !== result.buffer.length
+  ) {
+    if (uploaded && uploaded.provider && uploaded.key) {
+      try {
+        await storageService.deleteFile(uploaded);
+      } catch (cleanupError) {
+        console.error(
+          "Invalid upload cleanup failed:",
+          cleanupError.message
+        );
+      }
+    }
+
+    throw new Error("Stored patient file verification failed");
+  }
+
+  return {
+    originalName: file.originalname || "patient-file",
+    fileCategory,
+    mimeType: optimizedMimeType,
+
+    optimized: {
+      provider: uploaded.provider,
+      key: uploaded.key,
+      providerAssetId: uploaded.providerAssetId || "",
+      resourceType: uploaded.resourceType || (isPdf ? "raw" : "image"),
+      accessType: uploaded.accessType || "authenticated",
+      format: uploaded.format || "",
+      bytes: uploaded.bytes,
+      mimeType: optimizedMimeType,
+      checksumSha256,
+      isVerified: true,
+      verifiedAt: new Date()
+    },
+
+    compressionStatus: "optimized"
+  };
+};
+
+// Upload a compressed general image privately
+const uploadCompressedImage = async (fileBuffer, options = {}) => {
+  const result = await compressImage(fileBuffer);
+
+  if (!Buffer.isBuffer(result.buffer) || result.buffer.length === 0) {
+    throw new Error("Image compression returned an invalid file");
+  }
+
+  const uploaded = await uploadPrivateFile(result.buffer, {
+    folder: options.folder || "pulse-telemedicine/private/images",
+    resource_type: "image",
+    format: "webp"
+  });
+
+  return {
+    ...uploaded,
+    targetReached: result.targetReached
+  };
+};
+
+module.exports = {
+  uploadPrivateFile,
+  deletePrivateFile,
+  uploadDocumentCopies,
+  uploadCompressedImage,
+  uploadVisitFile
+};

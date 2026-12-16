@@ -1,0 +1,231 @@
+
+const cloudinary = require("../config/cloudinary");
+
+const {
+  compressImage,
+  compressDocumentImage
+} = require("./imageCompression");
+
+const { compressPdf } = require("./pdfCompression");
+
+// Upload a file privately to Cloudinary
+const uploadPrivateFile = (fileBuffer, options = {}) => {
+  return new Promise((resolve, reject) => {
+    if (!Buffer.isBuffer(fileBuffer) || fileBuffer.length === 0) {
+      return reject(new Error("Invalid or empty file buffer"));
+    }
+
+    const {
+      folder = "pulse-telemedicine/private",
+      resource_type = "auto",
+      ...extraOptions
+    } = options;
+
+    const uploadStream = cloudinary.uploader.upload_stream(
+      {
+        ...extraOptions,
+        folder,
+        resource_type,
+        type: "authenticated"
+      },
+      (error, result) => {
+        if (error) return reject(error);
+
+        if (!result || !result.public_id) {
+          return reject(
+            new Error("Cloudinary upload returned an invalid result")
+          );
+        }
+
+        resolve({
+          public_id: result.public_id,
+          asset_id: result.asset_id,
+          resource_type: result.resource_type,
+          type: result.type,
+          format: result.format,
+          bytes: result.bytes
+        });
+      }
+    );
+
+    uploadStream.end(fileBuffer);
+  });
+};
+
+// Delete an uploaded private file when explicitly required
+const deletePrivateFile = async (file) => {
+  if (!file || !file.public_id) return;
+
+  await cloudinary.uploader.destroy(file.public_id, {
+    resource_type: file.resource_type,
+    type: file.type,
+    invalidate: true
+  });
+};
+
+// Upload original document and optional compressed image copy
+const uploadDocumentCopies = async (file, documentType) => {
+  if (!file || !Buffer.isBuffer(file.buffer) || file.buffer.length === 0) {
+    throw new Error("Document file is required");
+  }
+
+  const allowedTypes = ["nid", "bmdc"];
+
+  if (!allowedTypes.includes(documentType)) {
+    throw new Error("Invalid document type");
+  }
+
+  const folder = `pulse-telemedicine/private/${documentType}`;
+
+  const original = await uploadPrivateFile(file.buffer, {
+    folder: `${folder}/original`,
+    resource_type:
+      file.mimetype === "application/pdf" ? "raw" : "image"
+  });
+
+  let compressed = null;
+
+  if (file.mimetype.startsWith("image/")) {
+    try {
+      const result = await compressDocumentImage(file.buffer);
+
+      if (
+        Buffer.isBuffer(result.buffer) &&
+        result.buffer.length > 0 &&
+        result.buffer.length < file.buffer.length
+      ) {
+        compressed = await uploadPrivateFile(result.buffer, {
+          folder: `${folder}/compressed`,
+          resource_type: "image",
+          format: "webp"
+        });
+      }
+    } catch (error) {
+      console.error(
+        "Document compression failed. Original retained:",
+        error.message
+      );
+    }
+  }
+
+  return { original, compressed };
+};
+
+// Convert Cloudinary metadata to Visit schema format
+const formatVisitFile = (file) => {
+  if (!file) return null;
+
+  return {
+    publicId: file.public_id,
+    assetId: file.asset_id || "",
+    resourceType: file.resource_type,
+    type: file.type,
+    format: file.format || "",
+    bytes: file.bytes || 0
+  };
+};
+
+// Upload a patient file and preserve original and compressed copies
+const uploadVisitFile = async (file, options = {}) => {
+  if (!file || !Buffer.isBuffer(file.buffer) || file.buffer.length === 0) {
+    throw new Error("Patient file is required");
+  }
+
+  const allowedMimeTypes = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "application/pdf"
+  ];
+
+  if (!allowedMimeTypes.includes(file.mimetype)) {
+    throw new Error("Unsupported patient file type");
+  }
+
+  const fileCategory = options.fileCategory || "report";
+
+  if (!["report", "prescription", "other"].includes(fileCategory)) {
+    throw new Error("Invalid file category");
+  }
+
+  const isPdf = file.mimetype === "application/pdf";
+
+  const folder =
+    `pulse-telemedicine/private/patient-visits/${options.visitId || "unassigned"}`;
+
+  // Original upload is mandatory.
+  // No compression error can delete this original.
+  const original = await uploadPrivateFile(file.buffer, {
+    folder: `${folder}/original`,
+    resource_type: isPdf ? "raw" : "image"
+  });
+
+  let compressed = null;
+  let compressionStatus = "original-only";
+
+  try {
+    let result;
+
+    if (isPdf) {
+      result = await compressPdf(file.buffer);
+    } else {
+      result = await compressDocumentImage(file.buffer);
+    }
+
+    if (
+      result &&
+      Buffer.isBuffer(result.buffer) &&
+      result.buffer.length > 0 &&
+      result.buffer.length < file.buffer.length
+    ) {
+      compressed = await uploadPrivateFile(result.buffer, {
+        folder: `${folder}/compressed`,
+        resource_type: isPdf ? "raw" : "image"
+      });
+
+      compressionStatus = "compressed";
+    }
+  } catch (error) {
+    console.error(
+      "Patient file compression/upload failed. Original retained:",
+      error.message
+    );
+  }
+
+  return {
+    originalName: file.originalname || "patient-file",
+    fileCategory,
+    mimeType: file.mimetype,
+    original: formatVisitFile(original),
+    compressed: formatVisitFile(compressed),
+    compressionStatus
+  };
+};
+
+// Upload a compressed general image privately
+const uploadCompressedImage = async (fileBuffer, options = {}) => {
+  const result = await compressImage(fileBuffer);
+
+  if (!Buffer.isBuffer(result.buffer) || result.buffer.length === 0) {
+    throw new Error("Image compression returned an invalid file");
+  }
+
+  const uploaded = await uploadPrivateFile(result.buffer, {
+    folder: options.folder || "pulse-telemedicine/private/images",
+    resource_type: "image",
+    format: "webp"
+  });
+
+  return {
+    ...uploaded,
+    targetReached: result.targetReached
+  };
+};
+
+module.exports = {
+  uploadPrivateFile,
+  deletePrivateFile,
+  uploadDocumentCopies,
+  uploadCompressedImage,
+  uploadVisitFile
+};
