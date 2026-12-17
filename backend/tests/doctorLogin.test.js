@@ -36,8 +36,6 @@ async function main() {
     await mongoose.connect(process.env.MONGODB_URI);
     console.log("MONGODB CONNECTION: PASS");
 
-    process.env.JWT_SECRET =
-      process.env.JWT_SECRET || "doctor-login-test-secret";
 
     doctor = await Doctor.create({
       name: "TEST Login Doctor",
