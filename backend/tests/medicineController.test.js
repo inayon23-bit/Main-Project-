@@ -11,7 +11,10 @@ const {
   getMedicines,
   addMedicine,
   getPendingMedicineSuggestions,
-  reviewMedicineSuggestion
+  reviewMedicineSuggestion,
+  editMedicine,
+  deactivateMedicine,
+  reactivateMedicine
 } = require("../controllers/medicineController");
 
 function mockResponse() {
@@ -515,6 +518,83 @@ async function main() {
     }
 
     console.log("ADMIN REJECT SUGGESTION: PASS");
+
+
+    // 21. Medicine Admin CRUD tests
+    const crudMedicine = await Medicine.create({
+      brandName: `TEST CRUD Medicine ${suffix}`,
+      genericName: "CRUD Generic",
+      strength: "10 mg",
+      isApproved: true,
+      isActive: true
+    });
+
+    createdMedicineIds.push(crudMedicine._id);
+
+    result = await call(editMedicine, {
+      user: doctorUser,
+      params: { medicineId: String(crudMedicine._id) },
+      body: {
+        brandName: "TEST Unauthorized Edit",
+        genericName: "CRUD Generic"
+      }
+    });
+
+    if (result.statusCode !== 403) {
+      throw new Error("Doctor was allowed to edit medicine");
+    }
+
+    result = await call(editMedicine, {
+      user: adminUser,
+      params: { medicineId: String(crudMedicine._id) },
+      body: {
+        brandName: `TEST CRUD Edited ${suffix}`,
+        genericName: "CRUD Generic",
+        strength: "20 mg",
+        dosageForm: "tablet"
+      }
+    });
+
+    if (
+      result.statusCode !== 200 ||
+      result.body.medicine.brandName !== `TEST CRUD Edited ${suffix}`
+    ) {
+      throw new Error("Admin medicine edit failed");
+    }
+
+    result = await call(editMedicine, {
+      user: adminUser,
+      params: { medicineId: String(crudMedicine._id) },
+      body: {
+        brandName: existingMedicine.brandName,
+        genericName: existingMedicine.genericName,
+        strength: existingMedicine.strength
+      }
+    });
+
+    if (result.statusCode !== 409) {
+      throw new Error("Duplicate medicine edit was not blocked");
+    }
+
+    result = await call(deactivateMedicine, {
+      user: adminUser,
+      params: { medicineId: String(crudMedicine._id) }
+    });
+
+    if (result.statusCode !== 200 || result.body.medicine.isActive !== false) {
+      throw new Error("Medicine deactivation failed");
+    }
+
+    result = await call(reactivateMedicine, {
+      user: adminUser,
+      params: { medicineId: String(crudMedicine._id) }
+    });
+
+    if (result.statusCode !== 200 || result.body.medicine.isActive !== true) {
+      throw new Error("Medicine reactivation failed");
+    }
+
+    console.log("ADMIN CRUD TESTS: PASS");
 
     console.log("FINAL RESULT: ALL TESTS PASSED");
 

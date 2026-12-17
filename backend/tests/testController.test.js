@@ -11,7 +11,10 @@ const {
   getTests,
   addTest,
   getPendingTestSuggestions,
-  reviewTestSuggestion
+  reviewTestSuggestion,
+  editTest,
+  deactivateTest,
+  reactivateTest
 } = require("../controllers/testController");
 
 function mockResponse() {
@@ -501,6 +504,120 @@ async function main() {
     }
 
     console.log("ADMIN REJECT TEST SUGGESTION: PASS");
+
+
+    // 22. Inactive Test suggestion approval must return HTTP 409
+    const inactiveTest = await Test.create({
+      testName: `TEST Inactive Guard ${suffix}`,
+      category: "Blood",
+      isApproved: true,
+      isActive: false
+    });
+
+    testIds.push(inactiveTest._id);
+
+    const inactiveSuggestion = await MasterSuggestion.create({
+      type: "test",
+      name: inactiveTest.testName,
+      details: {
+        category: "Blood",
+        description: "Inactive test approval guard"
+      },
+      suggestedBy: doctor._id
+    });
+
+    suggestionIds.push(inactiveSuggestion._id);
+
+    result = await call(reviewTestSuggestion, {
+      user: adminUser,
+      params: { suggestionId: String(inactiveSuggestion._id) },
+      body: { status: "approved" }
+    });
+
+    const unchangedInactiveTest = await Test.findById(inactiveTest._id);
+    const unchangedSuggestion = await MasterSuggestion.findById(
+      inactiveSuggestion._id
+    );
+
+    if (
+      result.statusCode !== 409 ||
+      !unchangedInactiveTest ||
+      unchangedInactiveTest.isActive !== false ||
+      !unchangedSuggestion ||
+      unchangedSuggestion.status !== "pending"
+    ) {
+      throw new Error("Inactive test approval guard failed");
+    }
+
+    console.log("INACTIVE TEST APPROVAL GUARD: PASS");
+
+    // 23. Test Admin CRUD tests
+    const crudTest = await Test.create({
+      testName: `TEST CRUD Investigation ${suffix}`,
+      category: "Blood",
+      isApproved: true,
+      isActive: true
+    });
+
+    testIds.push(crudTest._id);
+
+    result = await call(editTest, {
+      user: doctorUser,
+      params: { testId: String(crudTest._id) },
+      body: { testName: "TEST Unauthorized Edit" }
+    });
+
+    if (result.statusCode !== 403) {
+      throw new Error("Doctor was allowed to edit test");
+    }
+
+    result = await call(editTest, {
+      user: adminUser,
+      params: { testId: String(crudTest._id) },
+      body: {
+        testName: `TEST CRUD Edited Investigation ${suffix}`,
+        category: "Urine",
+        description: "Updated test description",
+        preparationInstructions: "Updated instructions"
+      }
+    });
+
+    if (
+      result.statusCode !== 200 ||
+      result.body.test.testName !== `TEST CRUD Edited Investigation ${suffix}`
+    ) {
+      throw new Error("Admin test edit failed");
+    }
+
+    result = await call(editTest, {
+      user: adminUser,
+      params: { testId: String(crudTest._id) },
+      body: { testName: existingTest.testName }
+    });
+
+    if (result.statusCode !== 409) {
+      throw new Error("Duplicate test edit was not blocked");
+    }
+
+    result = await call(deactivateTest, {
+      user: adminUser,
+      params: { testId: String(crudTest._id) }
+    });
+
+    if (result.statusCode !== 200 || result.body.test.isActive !== false) {
+      throw new Error("Test deactivation failed");
+    }
+
+    result = await call(reactivateTest, {
+      user: adminUser,
+      params: { testId: String(crudTest._id) }
+    });
+
+    if (result.statusCode !== 200 || result.body.test.isActive !== true) {
+      throw new Error("Test reactivation failed");
+    }
+
+    console.log("ADMIN CRUD TESTS: PASS");
 
     console.log("FINAL RESULT: ALL TESTS PASSED");
 

@@ -1,11 +1,36 @@
-
+const mongoose = require("mongoose");
 const Test = require("../models/Test");
 const MasterSuggestion = require("../models/MasterSuggestion");
 
-// Doctor: নতুন টেস্টের প্রস্তাব পাঠাবেন
+const normalizeTestName = (value) =>
+  String(value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+
+const cleanTestName = (value) =>
+  String(value ?? "").trim().replace(/\s+/g, " ");
+
+const escapeRegex = (value) =>
+  String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const isAdmin = (req) => req.user?.role === "admin";
+const isDoctor = (req) => req.user?.role === "doctor";
+const validId = (id) => mongoose.Types.ObjectId.isValid(id);
+
+const findMatchingTest = async (name, excludeId = null) => {
+  const filter = {
+    testName: {
+      $regex: `^${escapeRegex(cleanTestName(name))}$`,
+      $options: "i"
+    }
+  };
+
+  if (excludeId) filter._id = { $ne: excludeId };
+
+  return Test.findOne(filter);
+};
+
 const submitTestSuggestion = async (req, res) => {
   try {
-    if (req.user.role !== "doctor") {
+    if (!isDoctor(req)) {
       return res.status(403).json({
         success: false,
         message: "Only doctors can suggest tests"
@@ -14,22 +39,17 @@ const submitTestSuggestion = async (req, res) => {
 
     const { testName, category, description, preparationInstructions } = req.body;
 
-    if (!testName || !testName.trim()) {
+    if (!testName || !cleanTestName(testName)) {
       return res.status(400).json({
         success: false,
         message: "Test name is required"
       });
     }
 
-    const cleanName = testName.trim();
+    const cleanName = cleanTestName(testName);
+    const existingTest = await findMatchingTest(cleanName);
 
-    const existingTest = await Test.findOne({
-      testName: { $regex: `^${cleanName}$`, $options: "i" },
-      isApproved: true,
-      isActive: true
-    });
-
-    if (existingTest) {
+    if (existingTest && existingTest.isApproved && existingTest.isActive) {
       return res.status(200).json({
         success: true,
         message: "This test is already approved",
@@ -72,7 +92,6 @@ const submitTestSuggestion = async (req, res) => {
     });
   } catch (error) {
     console.error("Test suggestion error:", error.message);
-
     return res.status(500).json({
       success: false,
       message: "Unable to save test suggestion"
@@ -80,30 +99,18 @@ const submitTestSuggestion = async (req, res) => {
   }
 };
 
-// Doctor ও Admin: টেস্টের তালিকা দেখা ও সার্চ
 const getTests = async (req, res) => {
   try {
     const filter = {};
 
-    if (req.user.role === "doctor") {
+    if (isDoctor(req)) {
       filter.isApproved = true;
       filter.isActive = true;
-    } else if (req.user.role === "admin") {
-      if (req.query.status === "pending") {
-        filter.isApproved = false;
-      }
-
-      if (req.query.status === "approved") {
-        filter.isApproved = true;
-      }
-
-      if (req.query.active === "true") {
-        filter.isActive = true;
-      }
-
-      if (req.query.active === "false") {
-        filter.isActive = false;
-      }
+    } else if (isAdmin(req)) {
+      if (req.query.status === "pending") filter.isApproved = false;
+      if (req.query.status === "approved") filter.isApproved = true;
+      if (req.query.active === "true") filter.isActive = true;
+      if (req.query.active === "false") filter.isActive = false;
     } else {
       return res.status(403).json({
         success: false,
@@ -113,7 +120,7 @@ const getTests = async (req, res) => {
 
     if (req.query.search) {
       filter.testName = {
-        $regex: req.query.search.trim(),
+        $regex: escapeRegex(req.query.search.trim()),
         $options: "i"
       };
     }
@@ -127,7 +134,6 @@ const getTests = async (req, res) => {
     });
   } catch (error) {
     console.error("Get tests error:", error.message);
-
     return res.status(500).json({
       success: false,
       message: "Unable to load tests"
@@ -135,33 +141,26 @@ const getTests = async (req, res) => {
   }
 };
 
-// Admin: সরাসরি নতুন টেস্ট যোগ করবেন
 const addTest = async (req, res) => {
   try {
-    if (req.user.role !== "admin") {
+    if (!isAdmin(req)) {
       return res.status(403).json({
         success: false,
         message: "Only admin can add tests"
       });
     }
 
-    const {
-      testName,
-      category,
-      description,
-      preparationInstructions
-    } = req.body;
+    const { testName, category, description, preparationInstructions } = req.body;
 
-    if (!testName || !testName.trim()) {
+    if (!testName || !cleanTestName(testName)) {
       return res.status(400).json({
         success: false,
         message: "Test name is required"
       });
     }
 
-    const existing = await Test.findOne({
-      testName: { $regex: `^${testName.trim()}$`, $options: "i" }
-    });
+    const cleanName = cleanTestName(testName);
+    const existing = await findMatchingTest(cleanName);
 
     if (existing) {
       return res.status(409).json({
@@ -171,7 +170,7 @@ const addTest = async (req, res) => {
     }
 
     const test = await Test.create({
-      testName: testName.trim(),
+      testName: cleanName,
       category: category || "General",
       description: description || "",
       preparationInstructions: preparationInstructions || "",
@@ -187,6 +186,13 @@ const addTest = async (req, res) => {
   } catch (error) {
     console.error("Add test error:", error.message);
 
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: "This test already exists"
+      });
+    }
+
     return res.status(500).json({
       success: false,
       message: "Unable to add test"
@@ -194,10 +200,9 @@ const addTest = async (req, res) => {
   }
 };
 
-// Admin: ডাক্তারদের pending প্রস্তাব দেখা
 const getPendingTestSuggestions = async (req, res) => {
   try {
-    if (req.user.role !== "admin") {
+    if (!isAdmin(req)) {
       return res.status(403).json({
         success: false,
         message: "Only admin can view pending test suggestions"
@@ -218,7 +223,6 @@ const getPendingTestSuggestions = async (req, res) => {
     });
   } catch (error) {
     console.error("Pending test suggestions error:", error.message);
-
     return res.status(500).json({
       success: false,
       message: "Unable to load test suggestions"
@@ -226,9 +230,15 @@ const getPendingTestSuggestions = async (req, res) => {
   }
 };
 
-// Admin: প্রস্তাব অনুমোদন বা বাতিল
 const reviewTestSuggestion = async (req, res) => {
   try {
+    if (!isAdmin(req)) {
+      return res.status(403).json({
+        success: false,
+        message: "Only admin can review test suggestions"
+      });
+    }
+
     const { status, reviewNote } = req.body;
 
     if (!["approved", "rejected"].includes(status)) {
@@ -253,25 +263,26 @@ const reviewTestSuggestion = async (req, res) => {
 
     if (status === "approved") {
       const details = suggestion.details || {};
+      const existing = await findMatchingTest(suggestion.name);
 
-      const existing = await Test.findOne({
-        testName: {
-          $regex: `^${suggestion.name}$`,
-          $options: "i"
-        }
-      });
+      if (existing && !existing.isActive) {
+        return res.status(409).json({
+          success: false,
+          message: "A matching inactive test exists. Reactivate it separately before approving this suggestion.",
+          inactiveTest: true
+        });
+      }
 
-      if (existing) {
-        existing.category = details.category || existing.category;
-        existing.description = details.description || existing.description;
-        existing.preparationInstructions =
-          details.preparationInstructions || existing.preparationInstructions;
-        existing.isApproved = true;
-        existing.isActive = true;
-        await existing.save();
-      } else {
+      if (existing && !existing.isApproved) {
+        return res.status(409).json({
+          success: false,
+          message: "A matching unapproved test record already exists. Please review that record first."
+        });
+      }
+
+      if (!existing) {
         await Test.create({
-          testName: suggestion.name,
+          testName: cleanTestName(suggestion.name),
           category: details.category || "General",
           description: details.description || "",
           preparationInstructions: details.preparationInstructions || "",
@@ -297,9 +308,195 @@ const reviewTestSuggestion = async (req, res) => {
   } catch (error) {
     console.error("Review test suggestion error:", error.message);
 
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: "This test already exists"
+      });
+    }
+
     return res.status(500).json({
       success: false,
       message: "Unable to review test suggestion"
+    });
+  }
+};
+
+const editTest = async (req, res) => {
+  try {
+    if (!isAdmin(req)) {
+      return res.status(403).json({
+        success: false,
+        message: "Admin access required"
+      });
+    }
+
+    const { testId } = req.params;
+
+    if (!validId(testId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid test ID"
+      });
+    }
+
+    const test = await Test.findById(testId);
+
+    if (!test) {
+      return res.status(404).json({
+        success: false,
+        message: "Test not found"
+      });
+    }
+
+    const { testName, category, description, preparationInstructions } = req.body;
+
+    if (!testName || !cleanTestName(testName)) {
+      return res.status(400).json({
+        success: false,
+        message: "Test name is required"
+      });
+    }
+
+    const cleanName = cleanTestName(testName);
+    const duplicate = await findMatchingTest(cleanName, testId);
+
+    if (duplicate) {
+      return res.status(409).json({
+        success: false,
+        message: "Another test with the same name already exists"
+      });
+    }
+
+    test.testName = cleanName;
+    test.category = category || "General";
+    test.description = description || "";
+    test.preparationInstructions = preparationInstructions || "";
+
+    await test.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Test updated successfully",
+      test
+    });
+  } catch (error) {
+    console.error("Edit test error:", error.message);
+
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: "This test already exists"
+      });
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to update test"
+    });
+  }
+};
+
+const deactivateTest = async (req, res) => {
+  try {
+    if (!isAdmin(req)) {
+      return res.status(403).json({
+        success: false,
+        message: "Admin access required"
+      });
+    }
+
+    const { testId } = req.params;
+
+    if (!validId(testId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid test ID"
+      });
+    }
+
+    const test = await Test.findById(testId);
+
+    if (!test) {
+      return res.status(404).json({
+        success: false,
+        message: "Test not found"
+      });
+    }
+
+    test.isActive = false;
+    await test.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Test deactivated successfully",
+      test
+    });
+  } catch (error) {
+    console.error("Deactivate test error:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to deactivate test"
+    });
+  }
+};
+
+const reactivateTest = async (req, res) => {
+  try {
+    if (!isAdmin(req)) {
+      return res.status(403).json({
+        success: false,
+        message: "Admin access required"
+      });
+    }
+
+    const { testId } = req.params;
+
+    if (!validId(testId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid test ID"
+      });
+    }
+
+    const test = await Test.findById(testId);
+
+    if (!test) {
+      return res.status(404).json({
+        success: false,
+        message: "Test not found"
+      });
+    }
+
+    if (!test.isApproved) {
+      return res.status(409).json({
+        success: false,
+        message: "An unapproved test cannot be reactivated"
+      });
+    }
+
+    const duplicate = await findMatchingTest(test.testName, testId);
+
+    if (duplicate) {
+      return res.status(409).json({
+        success: false,
+        message: "Another matching test record exists. Resolve the duplicate first."
+      });
+    }
+
+    test.isActive = true;
+    await test.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Test reactivated successfully",
+      test
+    });
+  } catch (error) {
+    console.error("Reactivate test error:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to reactivate test"
     });
   }
 };
@@ -309,5 +506,8 @@ module.exports = {
   getTests,
   addTest,
   getPendingTestSuggestions,
-  reviewTestSuggestion
+  reviewTestSuggestion,
+  editTest,
+  deactivateTest,
+  reactivateTest
 };

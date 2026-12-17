@@ -1,4 +1,3 @@
-
 const express = require("express");
 const router = express.Router();
 
@@ -7,13 +6,15 @@ const {
   getMedicines,
   addMedicine,
   getPendingMedicineSuggestions,
-  reviewMedicineSuggestion
+  reviewMedicineSuggestion,
+  editMedicine,
+  deactivateMedicine,
+  reactivateMedicine
 } = require("../controllers/medicineController");
 
 const protect = require("../middleware/authMiddleware");
 const allowRoles = require("../middleware/roleMiddleware");
 
-// Doctor: Submit new medicine suggestion
 router.post(
   "/suggest",
   protect,
@@ -21,7 +22,6 @@ router.post(
   submitMedicineSuggestion
 );
 
-// Doctor and Admin: View and search medicines
 router.get(
   "/",
   protect,
@@ -29,7 +29,6 @@ router.get(
   getMedicines
 );
 
-// Admin: Add medicine directly
 router.post(
   "/",
   protect,
@@ -37,7 +36,6 @@ router.post(
   addMedicine
 );
 
-// Admin: View pending medicine suggestions
 router.get(
   "/suggestions/pending",
   protect,
@@ -45,12 +43,32 @@ router.get(
   getPendingMedicineSuggestions
 );
 
-// Admin: Approve or reject medicine suggestion
 router.put(
   "/suggestions/:suggestionId/review",
   protect,
   allowRoles("admin"),
   reviewMedicineSuggestion
+);
+
+router.put(
+  "/:medicineId",
+  protect,
+  allowRoles("admin"),
+  editMedicine
+);
+
+router.patch(
+  "/:medicineId/deactivate",
+  protect,
+  allowRoles("admin"),
+  deactivateMedicine
+);
+
+router.patch(
+  "/:medicineId/reactivate",
+  protect,
+  allowRoles("admin"),
+  reactivateMedicine
 );
 
 module.exports = router;

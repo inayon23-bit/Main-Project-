@@ -1,4 +1,3 @@
-
 const express = require("express");
 const router = express.Router();
 
@@ -10,10 +9,12 @@ const {
   getTests,
   addTest,
   getPendingTestSuggestions,
-  reviewTestSuggestion
+  reviewTestSuggestion,
+  editTest,
+  deactivateTest,
+  reactivateTest
 } = require("../controllers/testController");
 
-// Doctor নতুন Test-এর প্রস্তাব পাঠাবেন
 router.post(
   "/suggestions",
   protect,
@@ -21,7 +22,6 @@ router.post(
   submitTestSuggestion
 );
 
-// Admin এবং Doctor Test-এর তালিকা দেখবেন
 router.get(
   "/",
   protect,
@@ -29,7 +29,6 @@ router.get(
   getTests
 );
 
-// Admin সরাসরি নতুন Test যোগ করবেন
 router.post(
   "/",
   protect,
@@ -37,7 +36,6 @@ router.post(
   addTest
 );
 
-// Admin Pending Test Suggestions দেখবেন
 router.get(
   "/suggestions/pending",
   protect,
@@ -45,12 +43,32 @@ router.get(
   getPendingTestSuggestions
 );
 
-// Admin Test Suggestion Approve অথবা Reject করবেন
 router.patch(
   "/suggestions/:suggestionId",
   protect,
   allowRoles("admin"),
   reviewTestSuggestion
+);
+
+router.put(
+  "/:testId",
+  protect,
+  allowRoles("admin"),
+  editTest
+);
+
+router.patch(
+  "/:testId/deactivate",
+  protect,
+  allowRoles("admin"),
+  deactivateTest
+);
+
+router.patch(
+  "/:testId/reactivate",
+  protect,
+  allowRoles("admin"),
+  reactivateTest
 );
 
 module.exports = router;
