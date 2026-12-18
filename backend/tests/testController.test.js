@@ -160,6 +160,23 @@ async function main() {
 
     console.log("DUPLICATE PENDING SUGGESTION: PASS");
 
+    // Case and repeated-whitespace duplicate test
+    const normalizedDuplicateName = "  " + suggestedName.replace(/\s+/g, "   ").toUpperCase() + "  ";
+
+    result = await call(submitTestSuggestion, {
+      user: doctorUser,
+      body: { testName: normalizedDuplicateName }
+    });
+
+    if (
+      result.statusCode !== 200 ||
+      String(result.body.suggestionId) !== String(suggestionId)
+    ) {
+      throw new Error("Normalized duplicate pending suggestion was not detected");
+    }
+
+    console.log("NORMALIZED DUPLICATE PENDING SUGGESTION: PASS");
+
     // 5. Existing approved test
     const existingTest = await Test.create({
       testName: `TEST Existing Investigation ${suffix}`,

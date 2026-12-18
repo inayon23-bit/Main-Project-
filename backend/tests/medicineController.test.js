@@ -378,6 +378,39 @@ async function main() {
 
     console.log("ADMIN MEDICINE CREATION: PASS");
 
+    // E11000: Admin addMedicine duplicate-key handling
+    const originalCreateForAdd = Medicine.create;
+    let addE11000Result;
+
+    try {
+      Medicine.create = async function () {
+        const error = new Error("Simulated duplicate key");
+        error.code = 11000;
+        throw error;
+      };
+
+      addE11000Result = await call(addMedicine, {
+        user: adminUser,
+        body: {
+          brandName: `TEST E11000 Add ${suffix}`,
+          genericName: "E11000 Add Generic",
+          strength: "10 mg"
+        }
+      });
+    } finally {
+      Medicine.create = originalCreateForAdd;
+    }
+
+    if (
+      addE11000Result.statusCode !== 409 ||
+      addE11000Result.body.message !==
+        "A duplicate medicine record already exists."
+    ) {
+      throw new Error("addMedicine E11000 handling failed");
+    }
+
+    console.log("MEDICINE ADD E11000 HTTP 409: PASS");
+
     // 15. Only Admin can view pending suggestions
     result = await call(getPendingMedicineSuggestions, {
       user: doctorUser
@@ -455,6 +488,58 @@ async function main() {
     createdMedicineIds.push(approvedSuggestionMedicine._id);
 
     console.log("ADMIN APPROVE SUGGESTION: PASS");
+
+    // E11000: Medicine suggestion approval duplicate-key handling
+    const e11000ReviewSuggestion = await MasterSuggestion.create({
+      type: "medicine",
+      name: `TEST E11000 Review ${suffix}`,
+      details: {
+        brandName: `TEST E11000 Review ${suffix}`,
+        genericName: "E11000 Review Generic",
+        strength: "20 mg"
+      },
+      suggestedBy: doctorUser.id,
+      status: "pending"
+    });
+
+    createdSuggestionIds.push(e11000ReviewSuggestion._id);
+
+    const originalCreateForReview = Medicine.create;
+    let reviewE11000Result;
+
+    try {
+      Medicine.create = async function () {
+        const error = new Error("Simulated duplicate key");
+        error.code = 11000;
+        throw error;
+      };
+
+      reviewE11000Result = await call(reviewMedicineSuggestion, {
+        user: adminUser,
+        params: {
+          suggestionId: String(e11000ReviewSuggestion._id)
+        },
+        body: { status: "approved" }
+      });
+    } finally {
+      Medicine.create = originalCreateForReview;
+    }
+
+    const unchangedReviewSuggestion = await MasterSuggestion.findById(
+      e11000ReviewSuggestion._id
+    );
+
+    if (
+      reviewE11000Result.statusCode !== 409 ||
+      reviewE11000Result.body.message !==
+        "A duplicate medicine record already exists." ||
+      !unchangedReviewSuggestion ||
+      unchangedReviewSuggestion.status !== "pending"
+    ) {
+      throw new Error("reviewMedicineSuggestion E11000 handling failed");
+    }
+
+    console.log("MEDICINE REVIEW E11000 HTTP 409: PASS");
 
     // 18. Same suggestion cannot be reviewed twice
     result = await call(reviewMedicineSuggestion, {

@@ -17,10 +17,7 @@ const validId = (id) => mongoose.Types.ObjectId.isValid(id);
 
 const findMatchingTest = async (name, excludeId = null) => {
   const filter = {
-    testName: {
-      $regex: `^${escapeRegex(cleanTestName(name))}$`,
-      $options: "i"
-    }
+    normalizedTestName: normalizeTestName(name)
   };
 
   if (excludeId) filter._id = { $ne: excludeId };
@@ -59,12 +56,15 @@ const submitTestSuggestion = async (req, res) => {
 
     const doctorId = req.user.id || req.user._id;
 
-    const pending = await MasterSuggestion.findOne({
+    const pendingSuggestions = await MasterSuggestion.find({
       type: "test",
       status: "pending",
-      suggestedBy: doctorId,
-      name: cleanName
+      suggestedBy: doctorId
     });
+
+    const pending = pendingSuggestions.find(
+      item => normalizeTestName(item.name) === normalizeTestName(cleanName)
+    ) || null;
 
     if (pending) {
       return res.status(200).json({
