@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 
 const testSchema = new mongoose.Schema(
@@ -6,8 +5,12 @@ const testSchema = new mongoose.Schema(
     testName: {
       type: String,
       required: true,
-      trim: true,
-      unique: true
+      trim: true
+    },
+
+    normalizedTestName: {
+      type: String,
+      required: true
     },
 
     category: {
@@ -42,7 +45,25 @@ const testSchema = new mongoose.Schema(
     }
   },
   {
-    timestamps: true
+    timestamps: true,
+    autoIndex: false
+  }
+);
+
+testSchema.pre("validate", function () {
+  if (this.testName) {
+    this.normalizedTestName = this.testName
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ");
+  }
+});
+
+testSchema.index(
+  { normalizedTestName: 1 },
+  {
+    unique: true,
+    name: "uniq_test_normalized_name"
   }
 );
 

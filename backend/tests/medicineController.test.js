@@ -562,6 +562,44 @@ async function main() {
       throw new Error("Admin medicine edit failed");
     }
 
+    // 22. Simulated MongoDB duplicate-key error during medicine edit
+    const originalSave = Medicine.prototype.save;
+    let duplicateKeyResult;
+
+    try {
+      Medicine.prototype.save = async function (...args) {
+        if (String(this._id) === String(crudMedicine._id)) {
+          const error = new Error("Simulated duplicate key error");
+          error.code = 11000;
+          throw error;
+        }
+
+        return originalSave.apply(this, args);
+      };
+
+      duplicateKeyResult = await call(editMedicine, {
+        user: adminUser,
+        params: { medicineId: String(crudMedicine._id) },
+        body: {
+          brandName: `TEST E11000 Trigger ${suffix}`,
+          genericName: "E11000 Test Generic",
+          strength: "999 mg"
+        }
+      });
+    } finally {
+      Medicine.prototype.save = originalSave;
+    }
+
+    if (
+      duplicateKeyResult.statusCode !== 409 ||
+      duplicateKeyResult.body.message !==
+        "A duplicate medicine record already exists."
+    ) {
+      throw new Error("Medicine edit E11000 error handling failed");
+    }
+
+    console.log("MEDICINE EDIT E11000 HTTP 409: PASS");
+
     result = await call(editMedicine, {
       user: adminUser,
       params: { medicineId: String(crudMedicine._id) },

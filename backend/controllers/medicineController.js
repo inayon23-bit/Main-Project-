@@ -324,6 +324,13 @@ const editMedicine = async (req, res) => {
     });
   } catch (error) {
     console.error("editMedicine error:", error);
+
+    if (error.code === 11000) {
+      return res.status(409).json({
+        message: "A duplicate medicine record already exists."
+      });
+    }
+
     return res.status(500).json({ message: "Failed to update medicine." });
   }
 };

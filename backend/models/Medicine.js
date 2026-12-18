@@ -1,5 +1,7 @@
-
 const mongoose = require("mongoose");
+
+const normalize = (value) =>
+  String(value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 
 const medicineSchema = new mongoose.Schema(
   {
@@ -17,20 +19,28 @@ const medicineSchema = new mongoose.Schema(
 
     strength: {
       type: String,
-      default: ""
+      default: "",
+      trim: true
     },
 
-    dosageOptions: [
-      {
-        type: String
-      }
-    ],
+    normalizedBrandName: {
+      type: String,
+      select: false
+    },
 
-    mealInstructions: [
-      {
-        type: String
-      }
-    ],
+    normalizedGenericName: {
+      type: String,
+      select: false
+    },
+
+    normalizedStrength: {
+      type: String,
+      select: false
+    },
+
+    dosageOptions: [{ type: String }],
+
+    mealInstructions: [{ type: String }],
 
     dosageForm: {
       type: String,
@@ -47,6 +57,12 @@ const medicineSchema = new mongoose.Schema(
       default: "other"
     },
 
+    suggestedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Doctor",
+      default: null
+    },
+
     isApproved: {
       type: Boolean,
       default: false
@@ -58,7 +74,26 @@ const medicineSchema = new mongoose.Schema(
     }
   },
   {
-    timestamps: true
+    timestamps: true,
+    autoIndex: false
+  }
+);
+
+medicineSchema.pre("validate", function () {
+  this.normalizedBrandName = normalize(this.brandName);
+  this.normalizedGenericName = normalize(this.genericName);
+  this.normalizedStrength = normalize(this.strength);
+});
+
+medicineSchema.index(
+  {
+    normalizedBrandName: 1,
+    normalizedGenericName: 1,
+    normalizedStrength: 1
+  },
+  {
+    unique: true,
+    name: "uniq_medicine_normalized_identity"
   }
 );
 

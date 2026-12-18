@@ -354,6 +354,32 @@ async function main() {
 
     console.log("ADMIN TEST CREATION: PASS");
 
+    // E11000: Admin addTest duplicate-key handling
+    const originalCreate = Test.create;
+    let addE11000Result;
+
+    try {
+      Test.create = async function (...args) {
+        const error = new Error("Simulated duplicate key");
+        error.code = 11000;
+        throw error;
+      };
+
+      addE11000Result = await call(addTest, {
+        user: adminUser,
+        body: { testName: `TEST E11000 Add ${suffix}` }
+      });
+    } finally {
+      Test.create = originalCreate;
+    }
+
+    if (addE11000Result.statusCode !== 409) {
+      throw new Error("addTest E11000 handling failed");
+    }
+
+    console.log("TEST E11000 ADD: PASS");
+
+
     // 15. Duplicate Admin test
     result = await call(addTest, {
       user: adminUser,
@@ -551,6 +577,49 @@ async function main() {
 
     console.log("INACTIVE TEST APPROVAL GUARD: PASS");
 
+    // E11000: Test suggestion approval duplicate-key handling
+    const e11000Suggestion = await MasterSuggestion.create({
+      type: "test",
+      name: `TEST E11000 Review ${suffix}`,
+      details: { category: "Blood" },
+      suggestedBy: doctor._id
+    });
+    suggestionIds.push(e11000Suggestion._id);
+
+    const originalCreateForReview = Test.create;
+    let reviewE11000Result;
+
+    try {
+      Test.create = async function (...args) {
+        const error = new Error("Simulated duplicate key");
+        error.code = 11000;
+        throw error;
+      };
+
+      reviewE11000Result = await call(reviewTestSuggestion, {
+        user: adminUser,
+        params: { suggestionId: String(e11000Suggestion._id) },
+        body: { status: "approved" }
+      });
+    } finally {
+      Test.create = originalCreateForReview;
+    }
+
+    const unchangedE11000Suggestion = await MasterSuggestion.findById(
+      e11000Suggestion._id
+    );
+
+    if (
+      reviewE11000Result.statusCode !== 409 ||
+      !unchangedE11000Suggestion ||
+      unchangedE11000Suggestion.status !== "pending"
+    ) {
+      throw new Error("reviewTestSuggestion E11000 handling failed");
+    }
+
+    console.log("TEST E11000 REVIEW: PASS");
+
+
     // 23. Test Admin CRUD tests
     const crudTest = await Test.create({
       testName: `TEST CRUD Investigation ${suffix}`,
@@ -598,6 +667,37 @@ async function main() {
     if (result.statusCode !== 409) {
       throw new Error("Duplicate test edit was not blocked");
     }
+
+
+    // E11000: Test edit duplicate-key handling
+    const originalTestSave = Test.prototype.save;
+    let editE11000Result;
+
+    try {
+      Test.prototype.save = async function (...args) {
+        if (String(this._id) === String(crudTest._id)) {
+          const error = new Error("Simulated duplicate key");
+          error.code = 11000;
+          throw error;
+        }
+
+        return originalTestSave.apply(this, args);
+      };
+
+      editE11000Result = await call(editTest, {
+        user: adminUser,
+        params: { testId: String(crudTest._id) },
+        body: { testName: `TEST E11000 Edit ${suffix}` }
+      });
+    } finally {
+      Test.prototype.save = originalTestSave;
+    }
+
+    if (editE11000Result.statusCode !== 409) {
+      throw new Error("editTest E11000 handling failed");
+    }
+
+    console.log("TEST E11000 EDIT: PASS");
 
     result = await call(deactivateTest, {
       user: adminUser,
