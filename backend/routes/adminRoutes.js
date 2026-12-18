@@ -4,6 +4,8 @@ const router = express.Router();
 const {
 getDashboardStats,
 getPendingDoctors,
+previewDoctorDocument,
+verifyDoctorDocument,
 reviewDoctorApplication,
 createHub,
 getAllHubs,
@@ -18,6 +20,10 @@ const allowRoles = require("../middleware/roleMiddleware");
 router.get("/dashboard", protect, allowRoles("admin"), getDashboardStats);
 
 router.get("/doctors/pending", protect, allowRoles("admin"), getPendingDoctors);
+
+// Admin-only NID and BMDC document preview and verification
+router.get("/doctors/:doctorId/documents/:documentType/preview", protect, allowRoles("admin"), previewDoctorDocument);
+router.put("/doctors/:doctorId/documents/:documentType/verification", protect, allowRoles("admin"), verifyDoctorDocument);
 
 router.put("/doctors/:doctorId/review", protect, allowRoles("admin"), reviewDoctorApplication);
 

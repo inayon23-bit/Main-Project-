@@ -33,9 +33,33 @@ const signatureFileSchema = new mongoose.Schema({
   checksumSha256: { type: String, default: "" }
 }, { _id: false });
 
+const documentVerificationSchema = new mongoose.Schema({
+  status: {
+    type: String,
+    enum: ["pending", "verified", "rejected"],
+    default: "pending"
+  },
+  note: {
+    type: String,
+    trim: true,
+    maxlength: 500,
+    default: ""
+  },
+  reviewedAt: { type: Date, default: null },
+  reviewedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "Admin",
+    default: null
+  }
+}, { _id: false });
+
 const documentSchema = new mongoose.Schema({
   original: { type: documentFileSchema, required: true },
-  compressed: { type: documentFileSchema, default: null }
+  compressed: { type: documentFileSchema, default: null },
+  verification: {
+    type: documentVerificationSchema,
+    default: () => ({})
+  }
 }, { _id: false });
 
 const doctorSchema = new mongoose.Schema({

@@ -3,6 +3,7 @@ const bcrypt = require("bcryptjs");
 const mongoose = require("mongoose");
 
 const Doctor = require("../models/Doctor");
+const { createTemporaryAccessUrl } = require("../services/storage/storageService");
 const Hub = require("../models/Hub");
 const Patient = require("../models/Patient");
 const Prescription = require("../models/Prescription");
@@ -67,6 +68,181 @@ const getPendingDoctors = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Unable to load pending doctor applications"
+    });
+  }
+};
+
+
+// Preview NID or BMDC document (Admin only)
+const previewDoctorDocument = async (req, res) => {
+  try {
+    const { doctorId, documentType } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(doctorId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid Doctor ID"
+      });
+    }
+
+    if (!["nidDocument", "bmdcCertificate"].includes(documentType)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid document type"
+      });
+    }
+
+    const doctor = await Doctor.findById(doctorId);
+
+    if (!doctor) {
+      return res.status(404).json({
+        success: false,
+        message: "Doctor not found"
+      });
+    }
+
+    const document = doctor[documentType];
+
+    if (!document || !document.original) {
+      return res.status(404).json({
+        success: false,
+        message: "Document not found"
+      });
+    }
+
+    const original = document.original;
+    const file = {
+      provider: original.provider || "cloudinary",
+      key: original.key || original.public_id,
+      providerAssetId: original.providerAssetId || original.asset_id || "",
+      resourceType: original.resourceType || original.resource_type || "raw",
+      accessType: original.accessType || original.type || "authenticated",
+      format: original.format || "",
+      bytes: original.bytes || 0,
+      mimeType: original.mimeType || ""
+    };
+
+    if (!file.provider || !file.key) {
+      return res.status(422).json({
+        success: false,
+        message: "Document storage reference is incomplete"
+      });
+    }
+
+    const temporaryAccess = await createTemporaryAccessUrl(file, 300);
+
+    return res.status(200).json({
+      success: true,
+      documentType,
+      previewUrl: temporaryAccess.url,
+      expiresAt: temporaryAccess.expiresAt
+    });
+  } catch (error) {
+    console.error("Document Preview Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to generate document preview"
+    });
+  }
+};
+
+// Verify or reject NID/BMDC document (Admin only)
+const verifyDoctorDocument = async (req, res) => {
+  try {
+    const { doctorId, documentType } = req.params;
+    const { status, note } = req.body || {};
+
+    if (!mongoose.Types.ObjectId.isValid(doctorId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid Doctor ID"
+      });
+    }
+
+    if (!["nidDocument", "bmdcCertificate"].includes(documentType)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid document type"
+      });
+    }
+
+    if (!["verified", "rejected"].includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: "Status must be verified or rejected"
+      });
+    }
+
+    if (note !== undefined && typeof note !== "string") {
+      return res.status(400).json({
+        success: false,
+        message: "Note must be a string"
+      });
+    }
+
+    const cleanNote = (note || "").trim();
+
+    if (cleanNote.length > 500) {
+      return res.status(400).json({
+        success: false,
+        message: "Note cannot exceed 500 characters"
+      });
+    }
+
+    const doctor = await Doctor.findById(doctorId);
+
+    if (!doctor) {
+      return res.status(404).json({
+        success: false,
+        message: "Doctor not found"
+      });
+    }
+
+    const document = doctor[documentType];
+
+    if (!document || !document.original) {
+      return res.status(404).json({
+        success: false,
+        message: "Document not found"
+      });
+    }
+
+    const adminId = req.user && (req.user.id || req.user._id);
+
+    if (!adminId || !mongoose.Types.ObjectId.isValid(adminId)) {
+      return res.status(401).json({
+        success: false,
+        message: "Admin identity is unavailable"
+      });
+    }
+
+    document.verification = {
+      status,
+      note: cleanNote,
+      reviewedAt: new Date(),
+      reviewedBy: adminId
+    };
+
+    await doctor.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Document verification updated",
+      document: {
+        documentType,
+        status: document.verification.status,
+        note: document.verification.note,
+        reviewedAt: document.verification.reviewedAt,
+        reviewedBy: document.verification.reviewedBy
+      }
+    });
+  } catch (error) {
+    console.error("Document Verification Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to update document verification"
     });
   }
 };
@@ -426,6 +602,8 @@ const toggleHubStatus = async (req, res) => {
 };
 
 module.exports = {
+  previewDoctorDocument,
+  verifyDoctorDocument,
   getDashboardStats,
   getPendingDoctors,
   reviewDoctorApplication,

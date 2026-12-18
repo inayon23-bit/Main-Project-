@@ -15,6 +15,8 @@ const toSafeDoctorProfile = (doctor) => {
   data.hasSignature = Boolean(data.signatureFile?.key);
 
   delete data.signatureFile;
+  delete data.nidDocument;
+  delete data.bmdcCertificate;
   delete data.password;
 
   return data;
