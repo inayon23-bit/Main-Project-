@@ -71,10 +71,9 @@ router.post(
 router.post(
   "/admin/verify-otp",
   adminOtpVerifyLimiter,
-  verifyAdminOTP,
-  requestDoctorPasswordResetOTP,
-  resetDoctorPassword
+  verifyAdminOTP
 );
+// STEP1_ADMIN_ROUTE_CLEANUP
 
 
 // Doctor Forgot Password
