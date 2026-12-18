@@ -51,11 +51,30 @@ const getDashboardStats = async (req, res) => {
 // View Pending Doctors
 const getPendingDoctors = async (req, res) => {
   try {
-    const doctors = await Doctor.find({
+    const records = await Doctor.find({
       approvalStatus: "pending"
     })
       .select("-password -__v")
       .sort({ createdAt: -1 });
+
+    const doctors = records.map((doctor) => {
+      const data = doctor.toObject();
+
+      const getVerificationSummary = (document) => ({
+        status: document?.verification?.status || "pending",
+        note: document?.verification?.note || "",
+        reviewedAt: document?.verification?.reviewedAt || null,
+        reviewedBy: document?.verification?.reviewedBy || null
+      });
+
+      data.nidVerification = getVerificationSummary(data.nidDocument);
+      data.bmdcVerification = getVerificationSummary(data.bmdcCertificate);
+
+      delete data.nidDocument;
+      delete data.bmdcCertificate;
+
+      return data;
+    });
 
     return res.status(200).json({
       success: true,
