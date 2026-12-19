@@ -366,6 +366,66 @@ const run = async () => {
     }
 
     console.log("INACTIVE ADMIN ACCESS BLOCK: PASS");
+
+    const cloudinary = require("../config/cloudinary");
+    const originalPrivateDownloadUrl = cloudinary.utils.private_download_url;
+
+    try {
+      cloudinary.utils.private_download_url = (key, format, options) => {
+        if (!key || !format || !options || !options.expires_at) {
+          throw new Error("Invalid temporary preview URL arguments");
+        }
+        return "https://preview.test/" + encodeURIComponent(key) +
+          "?format=" + encodeURIComponent(format);
+      };
+
+      for (const documentType of ["nidDocument", "bmdcCertificate"]) {
+        const previewResponse = makeResponse();
+        await AdminController.previewDoctorDocument({
+          params: { doctorId: String(doctor._id), documentType }
+        }, previewResponse);
+
+        if (
+          previewResponse.statusCode !== 200 ||
+          previewResponse.body?.success !== true ||
+          previewResponse.body?.documentType !== documentType ||
+          !previewResponse.body?.previewUrl?.startsWith("https://preview.test/") ||
+          !previewResponse.body?.expiresAt
+        ) {
+          throw new Error(documentType + " preview response failed");
+        }
+
+        console.log(documentType === "nidDocument"
+          ? "CLOUDINARY NID PREVIEW: PASS"
+          : "CLOUDINARY BMDC PREVIEW: PASS");
+      }
+
+      const invalidPreviewCases = [
+        { doctorId: "invalid-id", documentType: "nidDocument", expected: 400 },
+        { doctorId: String(doctor._id), documentType: "invalidDocument", expected: 400 },
+        { doctorId: String(new mongoose.Types.ObjectId()), documentType: "nidDocument", expected: 404 }
+      ];
+
+      for (const testCase of invalidPreviewCases) {
+        const previewResponse = makeResponse();
+        await AdminController.previewDoctorDocument({
+          params: {
+            doctorId: testCase.doctorId,
+            documentType: testCase.documentType
+          }
+        }, previewResponse);
+
+        if (previewResponse.statusCode !== testCase.expected) {
+          throw new Error("Preview validation failed: expected " +
+            testCase.expected + ", received " + previewResponse.statusCode);
+        }
+      }
+
+      console.log("DOCUMENT PREVIEW INPUT VALIDATION: PASS");
+    } finally {
+      cloudinary.utils.private_download_url = originalPrivateDownloadUrl;
+    }
+
     console.log("FINAL RESULT: DOCUMENT SECURITY CHECKS PASSED");
 
 
