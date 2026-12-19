@@ -67,11 +67,15 @@ const remove = async (file) => {
 };
 
 const createTemporaryAccessUrl = (file, expiresInSeconds = 300) => {
+  const fileFormat =
+    file?.format ||
+    (file?.mimeType === "application/pdf" ? "pdf" : "");
+
   if (
     !file ||
     file.provider !== "cloudinary" ||
     !file.key ||
-    !file.format
+    !fileFormat
   ) {
     throw new Error("Invalid Cloudinary file reference");
   }
@@ -88,7 +92,7 @@ const createTemporaryAccessUrl = (file, expiresInSeconds = 300) => {
 
   const url = cloudinary.utils.private_download_url(
     file.key,
-    file.format,
+    fileFormat,
     {
       resource_type: file.resourceType || "raw",
       type: file.accessType || "authenticated",
