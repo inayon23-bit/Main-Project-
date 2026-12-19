@@ -91,26 +91,34 @@ const run = async () => {
 
     console.log("PASSWORD AND __v PROTECTION: PASS");
 
-    if (!raw.nidDocument || !raw.bmdcCertificate) {
-      throw new Error("Document metadata missing from pending application");
+    if (raw.nidDocument !== undefined || raw.bmdcCertificate !== undefined) {
+      throw new Error("Raw document storage metadata exposed");
     }
 
-    console.log("NID AND BMDC METADATA AVAILABLE: PASS");
+    console.log("RAW NID STORAGE METADATA PROTECTION: PASS");
+    console.log("RAW BMDC STORAGE METADATA PROTECTION: PASS");
 
     if (
-      raw.nidDocument.original.key !== `test/nid-${suffix}` ||
-      raw.bmdcCertificate.original.key !== `test/bmdc-${suffix}`
+      raw.nidVerification?.status !== "pending" ||
+      raw.bmdcVerification?.status !== "pending"
     ) {
-      throw new Error("Document metadata mismatch");
+      throw new Error("Document verification summary is incorrect");
     }
 
-    console.log("DOCUMENT STORAGE REFERENCES: PASS");
+    console.log("NID VERIFICATION SUMMARY: PASS");
+    console.log("BMDC VERIFICATION SUMMARY: PASS");
 
-    console.log(
-      "NOTE: ADMIN DOCUMENT PREVIEW / VERIFICATION ROUTES REQUIRE SEPARATE IMPLEMENTATION"
-    );
+    if (
+      raw.nidVerification.note !== "" ||
+      raw.bmdcVerification.note !== "" ||
+      raw.nidVerification.reviewedAt !== null ||
+      raw.bmdcVerification.reviewedAt !== null
+    ) {
+      throw new Error("Default verification details are incorrect");
+    }
 
-    console.log("FINAL RESULT: CURRENT DOCUMENT DATA CHECKS PASSED");
+    console.log("DEFAULT VERIFICATION DETAILS: PASS");
+    console.log("FINAL RESULT: PENDING DOCTOR PRIVACY CHECKS PASSED");
 
   } catch (error) {
     console.error("TEST FAILED:", error.message);
