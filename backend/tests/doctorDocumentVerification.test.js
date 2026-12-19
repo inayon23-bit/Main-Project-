@@ -2,10 +2,12 @@ require("dotenv").config();
 
 const mongoose = require("mongoose");
 const Doctor = require("../models/Doctor");
+const Admin = require("../models/Admin");
 const AdminController = require("../controllers/adminController");
 
 const run = async () => {
   let ids = [];
+  let adminIds = [];
 
   try {
     if (!process.env.MONGODB_URI) {
@@ -118,7 +120,255 @@ const run = async () => {
     }
 
     console.log("DEFAULT VERIFICATION DETAILS: PASS");
-    console.log("FINAL RESULT: PENDING DOCTOR PRIVACY CHECKS PASSED");
+
+    const adminId = new mongoose.Types.ObjectId();
+
+    const makeResponse = () => ({
+      statusCode: 200,
+      body: null,
+      status(code) {
+        this.statusCode = code;
+        return this;
+      },
+      json(data) {
+        this.body = data;
+        return this;
+      }
+    });
+
+    const nidResponse = makeResponse();
+
+    await AdminController.verifyDoctorDocument({
+      params: {
+        doctorId: String(doctor._id),
+        documentType: "nidDocument"
+      },
+      body: {
+        status: "verified",
+        note: "  NID checked successfully  "
+      },
+      user: { id: String(adminId) }
+    }, nidResponse);
+
+    if (
+      nidResponse.statusCode !== 200 ||
+      nidResponse.body?.document?.status !== "verified" ||
+      nidResponse.body?.document?.note !== "NID checked successfully" ||
+      !nidResponse.body?.document?.reviewedAt
+    ) {
+      throw new Error("NID verification failed");
+    }
+
+    console.log("NID VERIFICATION: PASS");
+
+    const bmdcResponse = makeResponse();
+
+    await AdminController.verifyDoctorDocument({
+      params: {
+        doctorId: String(doctor._id),
+        documentType: "bmdcCertificate"
+      },
+      body: {
+        status: "rejected",
+        note: "Certificate requires correction"
+      },
+      user: { id: String(adminId) }
+    }, bmdcResponse);
+
+    if (
+      bmdcResponse.statusCode !== 200 ||
+      bmdcResponse.body?.document?.status !== "rejected"
+    ) {
+      throw new Error("BMDC rejection failed");
+    }
+
+    console.log("BMDC REJECTION: PASS");
+
+    const savedDoctor = await Doctor.findById(doctor._id);
+
+    if (
+      savedDoctor.nidDocument.verification.status !== "verified" ||
+      savedDoctor.nidDocument.verification.note !== "NID checked successfully" ||
+      String(savedDoctor.nidDocument.verification.reviewedBy) !== String(adminId) ||
+      savedDoctor.bmdcCertificate.verification.status !== "rejected"
+    ) {
+      throw new Error("Verification data was not saved correctly");
+    }
+
+    console.log("DATABASE VERIFICATION SAVE: PASS");
+    console.log("ADMIN REVIEWER ID: PASS");
+
+    const invalidCases = [
+      {
+        params: { doctorId: String(doctor._id), documentType: "nidDocument" },
+        body: { status: "pending" },
+        user: { id: String(adminId) },
+        expected: 400
+      },
+      {
+        params: { doctorId: String(doctor._id), documentType: "invalidDocument" },
+        body: { status: "verified" },
+        user: { id: String(adminId) },
+        expected: 400
+      },
+      {
+        params: { doctorId: "invalid-id", documentType: "nidDocument" },
+        body: { status: "verified" },
+        user: { id: String(adminId) },
+        expected: 400
+      },
+      {
+        params: { doctorId: String(doctor._id), documentType: "nidDocument" },
+        body: { status: "verified", note: "x".repeat(501) },
+        user: { id: String(adminId) },
+        expected: 400
+      },
+      {
+        params: { doctorId: String(doctor._id), documentType: "nidDocument" },
+        body: { status: "verified", note: 123 },
+        user: { id: String(adminId) },
+        expected: 400
+      },
+      {
+        params: { doctorId: String(doctor._id), documentType: "nidDocument" },
+        body: { status: "verified" },
+        user: {},
+        expected: 401
+      }
+    ];
+
+    for (const testCase of invalidCases) {
+      const testResponse = makeResponse();
+      await AdminController.verifyDoctorDocument(testCase, testResponse);
+
+      if (testResponse.statusCode !== testCase.expected) {
+        throw new Error(
+          "Verification validation failed: expected " + testCase.expected +
+          ", received " + testResponse.statusCode
+        );
+      }
+    }
+
+    console.log("VERIFICATION INPUT VALIDATION: PASS");
+    console.log("MISSING ADMIN ID BLOCK: PASS");
+
+    const jwt = require("jsonwebtoken");
+    const protect = require("../middleware/authMiddleware");
+    const allowRoles = require("../middleware/roleMiddleware");
+
+    const admin = await Admin.create({
+      email: `security-${suffix}@example.com`,
+      isActive: true
+    });
+    adminIds.push(admin._id);
+
+    const securityRequest = (token) => ({
+      headers: token ? { authorization: "Bearer " + token } : {}
+    });
+
+    const runMiddleware = async (middleware, req) => {
+      const res = makeResponse();
+      let nextCalled = false;
+
+      await middleware(req, res, () => {
+        nextCalled = true;
+      });
+
+      return { res, nextCalled };
+    };
+
+    const adminToken = jwt.sign(
+      { id: String(admin._id), role: "admin" },
+      process.env.JWT_SECRET,
+      { expiresIn: "5m" }
+    );
+
+    const validAdmin = await runMiddleware(
+      protect,
+      securityRequest(adminToken)
+    );
+
+    if (!validAdmin.nextCalled || validAdmin.res.statusCode !== 200) {
+      throw new Error("Active Admin authentication failed");
+    }
+
+    console.log("ACTIVE ADMIN AUTHENTICATION: PASS");
+
+    const noToken = await runMiddleware(
+      protect,
+      securityRequest(null)
+    );
+
+    if (noToken.res.statusCode !== 401 || noToken.nextCalled) {
+      throw new Error("Unauthenticated request was not blocked");
+    }
+
+    console.log("MISSING TOKEN BLOCK: PASS");
+
+    const invalidToken = await runMiddleware(
+      protect,
+      securityRequest("invalid.token.value")
+    );
+
+    if (invalidToken.res.statusCode !== 401 || invalidToken.nextCalled) {
+      throw new Error("Invalid token was not blocked");
+    }
+
+    console.log("INVALID TOKEN BLOCK: PASS");
+
+    const doctorRoleRequest = {
+      user: { id: String(doctor._id), role: "doctor" }
+    };
+
+    const doctorRoleResult = await runMiddleware(
+      allowRoles("admin"),
+      doctorRoleRequest
+    );
+
+    if (
+      doctorRoleResult.res.statusCode !== 403 ||
+      doctorRoleResult.nextCalled
+    ) {
+      throw new Error("Doctor role was not blocked");
+    }
+
+    console.log("DOCTOR ROLE ACCESS BLOCK: PASS");
+
+    const hubRoleResult = await runMiddleware(
+      allowRoles("admin"),
+      { user: { id: String(admin._id), role: "hub" } }
+    );
+
+    if (
+      hubRoleResult.res.statusCode !== 403 ||
+      hubRoleResult.nextCalled
+    ) {
+      throw new Error("Hub role was not blocked");
+    }
+
+    console.log("HUB ROLE ACCESS BLOCK: PASS");
+
+    await Admin.updateOne(
+      { _id: admin._id },
+      { $set: { isActive: false } }
+    );
+
+    const inactiveTokenResult = await runMiddleware(
+      protect,
+      securityRequest(adminToken)
+    );
+
+    if (
+      inactiveTokenResult.res.statusCode !== 403 ||
+      inactiveTokenResult.nextCalled
+    ) {
+      throw new Error("Inactive Admin was not blocked");
+    }
+
+    console.log("INACTIVE ADMIN ACCESS BLOCK: PASS");
+    console.log("FINAL RESULT: DOCUMENT SECURITY CHECKS PASSED");
+
+
 
   } catch (error) {
     console.error("TEST FAILED:", error.message);
@@ -127,6 +377,11 @@ const run = async () => {
     if (ids.length) {
       await Doctor.deleteMany({ _id: { $in: ids } });
       console.log("TEMP DOCTOR DATA CLEANUP: DONE");
+    }
+
+    if (adminIds.length) {
+      await Admin.deleteMany({ _id: { $in: adminIds } });
+      console.log("TEMP ADMIN DATA CLEANUP: DONE");
     }
 
     await mongoose.disconnect();
