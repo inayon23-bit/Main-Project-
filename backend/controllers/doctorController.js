@@ -14,10 +14,25 @@ const toSafeDoctorProfile = (doctor) => {
 
   data.hasSignature = Boolean(data.signatureFile?.key);
 
-  delete data.signatureFile;
-  delete data.nidDocument;
-  delete data.bmdcCertificate;
-  delete data.password;
+  const privateFields = [
+    "signature",
+    "signatureFile",
+    "nidDocument",
+    "bmdcCertificate",
+    "password",
+    "otpHash",
+    "otpExpiresAt",
+    "otpAttempts",
+    "otpLastSentAt",
+    "passwordResetOtpHash",
+    "passwordResetOtpExpiresAt",
+    "passwordResetOtpAttempts",
+    "passwordResetOtpLastSentAt"
+  ];
+
+  for (const field of privateFields) {
+    delete data[field];
+  }
 
   return data;
 };
