@@ -6,6 +6,7 @@ require("dotenv").config({
 });
 
 const express = require("express");
+const { notFound, errorHandler } = require("./middleware/errorMiddleware");
 const cors = require("cors");
 const helmet = require("helmet");
 
@@ -98,7 +99,34 @@ const startPatientFileCleanupScheduler = () => {
 
 // Security and Middleware
 app.use(helmet());
-app.use(cors());
+
+// CORS: allow local development origins and explicitly configured frontend origins.
+const configuredCorsOrigins = (process.env.CORS_ORIGINS || "")
+  .split(",")
+  .map(origin => origin.trim())
+  .filter(Boolean);
+
+const allowedCorsOrigins = new Set(configuredCorsOrigins);
+
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin) {
+      return callback(null, true);
+    }
+
+    const isLocalDevelopmentOrigin =
+      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+
+    if (isLocalDevelopmentOrigin || allowedCorsOrigins.has(origin)) {
+      return callback(null, true);
+    }
+
+    return callback(null, false);
+  },
+  allowedHeaders: ["Content-Type", "Authorization"],
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+}));
+
 app.use(express.json());
 
 // Home Route
@@ -132,6 +160,10 @@ app.use("/api/queues", queueRoutes);
 app.use("/api/prescriptions", prescriptionRoutes);
 app.use("/api/visits", visitRoutes);
 app.use("/api/uploads", uploadRoutes);
+
+// Centralized safe error handling.
+app.use(notFound);
+app.use(errorHandler);
 
 // Start Server
 const startServer = async () => {
