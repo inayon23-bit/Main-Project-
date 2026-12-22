@@ -15,7 +15,14 @@ const protect = async (req, res, next) => {
       });
     }
 
-    const token = authHeader.split(" ")[1];
+    const match = /^Bearer ([^\s]+)$/.exec(authHeader);
+    if (!match) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required"
+      });
+    }
+    const token = match[1];
 
     if (!process.env.JWT_SECRET) {
       return res.status(500).json({
@@ -26,7 +33,8 @@ const protect = async (req, res, next) => {
 
     const decoded = jwt.verify(
       token,
-      process.env.JWT_SECRET
+      process.env.JWT_SECRET,
+      { algorithms: ["HS256"] }
     );
 
     if (!decoded.id || !decoded.role) {
