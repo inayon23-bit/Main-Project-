@@ -5,6 +5,10 @@ const notFound = (req, res, next) => {
 };
 
 const errorHandler = (error, req, res, next) => {
+  if (res.headersSent) {
+    return next(error);
+  }
+
   const statusCode = Number(error.status || error.statusCode || res.statusCode) || 500;
   const safeStatus = statusCode >= 400 && statusCode <= 599 ? statusCode : 500;
 
