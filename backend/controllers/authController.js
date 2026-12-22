@@ -720,13 +720,42 @@ module.exports.requestDoctorPasswordResetOTP = async (req, res) => {
 
     const otp = generateOTP();
 
-    doctor.passwordResetOtpHash = hashOTP(otp);
+    const otpHash = hashOTP(otp);
+
+    doctor.passwordResetOtpHash = otpHash;
     doctor.passwordResetOtpExpiresAt = new Date(Date.now() + 5 * 60 * 1000);
     doctor.passwordResetOtpAttempts = 0;
     doctor.passwordResetOtpLastSentAt = new Date();
 
     await doctor.save();
-    await sendPasswordResetOTPEmail(email, otp);
+
+    try {
+      await sendPasswordResetOTPEmail(email, otp);
+    } catch (emailError) {
+      try {
+        await Doctor.updateOne(
+          {
+            _id: doctor._id,
+            passwordResetOtpHash: otpHash
+          },
+          {
+            $set: {
+              passwordResetOtpHash: null,
+              passwordResetOtpExpiresAt: null,
+              passwordResetOtpAttempts: 0,
+              passwordResetOtpLastSentAt: null
+            }
+          }
+        );
+      } catch (cleanupError) {
+        console.error(
+          "Password reset OTP cleanup error:",
+          cleanupError.message
+        );
+      }
+
+      throw emailError;
+    }
 
     return res.status(200).json({
       success: true,
