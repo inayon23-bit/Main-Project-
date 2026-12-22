@@ -69,16 +69,21 @@ const updateHubProfile = async (req, res) => {
 
     for (const field of allowedFields) {
       if (req.body[field] !== undefined) {
+        if (typeof req.body[field] !== "string") {
+          return res.status(400).json({
+            success: false,
+            message: `Invalid ${field}`
+          });
+        }
+
         if (
-          typeof req.body[field] !== "string" ||
+          field !== "location" &&
           req.body[field].trim().length === 0
         ) {
-          if (field !== "location") {
-            return res.status(400).json({
-              success: false,
-              message: `Invalid ${field}`
-            });
-          }
+          return res.status(400).json({
+            success: false,
+            message: `Invalid ${field}`
+          });
         }
 
         hub[field] = req.body[field].trim();
