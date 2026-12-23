@@ -370,6 +370,17 @@ const createQueueEntry = async (req, res) => {
 const getWaitingList = async (req, res) => {
   try {
     const { hubId, doctorId, date } = req.query;
+
+    if (
+      (hubId && !mongoose.isValidObjectId(hubId)) ||
+      (doctorId && !mongoose.isValidObjectId(doctorId))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid hub or doctor ID"
+      });
+    }
+
     const filter = {};
 
     if (req.user.role === "hub") {

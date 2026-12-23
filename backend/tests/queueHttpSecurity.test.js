@@ -47,6 +47,8 @@ const run = async () => {
       email: `queue-http-${suffix}@example.com`,
       whatsapp: `+230${String(suffix + 1).slice(-8)}`,
       password: "TemporaryDoctorPassword123!",
+      bmdcCertificate: { original: { public_id: "queue-http-bmdc-" + suffix, resource_type: "raw", type: "test" } },
+      nidDocument: { original: { public_id: "queue-http-nid-" + suffix, resource_type: "raw", type: "test" } },
       approvalStatus: "approved",
       isActive: true,
       assignedHubs: [hub._id]
@@ -117,6 +119,16 @@ const run = async () => {
 
     response = await getQueues(token(admin._id, "admin"));
     check(response.status === 200, "HTTP ACTIVE ADMIN QUEUE ACCESS");
+
+    response = await fetch(`${baseUrl}/api/queues?hubId=invalid-id`, {
+      headers: { authorization: `Bearer ${token(admin._id, "admin")}` }
+    });
+    check(response.status === 400, "HTTP INVALID HUB ID BLOCK");
+
+    response = await fetch(`${baseUrl}/api/queues?doctorId=invalid-id`, {
+      headers: { authorization: `Bearer ${token(admin._id, "admin")}` }
+    });
+    check(response.status === 400, "HTTP INVALID DOCTOR ID BLOCK");
 
     response = await postQueue(null);
     check(response.status === 401, "HTTP CREATE WITHOUT TOKEN BLOCK");
