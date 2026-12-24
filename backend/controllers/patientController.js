@@ -151,11 +151,34 @@ const getPatients = async (req, res) => {
     const role = req.user.role;
     const userId = req.user.id || req.user._id;
 
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(
-      100,
-      Math.max(1, parseInt(req.query.limit, 10) || 20)
-    );
+    const parsePositiveInteger = (value, fallback) => {
+      if (value === undefined || value === "") return fallback;
+      if (typeof value !== "string" && typeof value !== "number") return null;
+      const raw = String(value);
+      if (!/^[1-9]\d*$/.test(raw)) return null;
+      const parsed = Number(raw);
+      return Number.isSafeInteger(parsed) ? parsed : null;
+    };
+
+    const requestedPage = parsePositiveInteger(req.query.page, 1);
+    const requestedLimit = parsePositiveInteger(req.query.limit, 20);
+
+    if (requestedPage === null || requestedLimit === null) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid pagination parameters"
+      });
+    }
+
+    const page = requestedPage;
+    const limit = Math.min(100, requestedLimit);
+
+    if ((page - 1) * limit > 1000000) {
+      return res.status(400).json({
+        success: false,
+        message: "Pagination offset is too large"
+      });
+    }
 
     const filter = {};
 
@@ -192,7 +215,14 @@ const getPatients = async (req, res) => {
       filter.hub = req.query.hub;
     }
 
-    const search = String(req.query.q || "").trim();
+    if (req.query.q !== undefined && typeof req.query.q !== "string") {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid search query"
+      });
+    }
+
+    const search = (req.query.q || "").trim();
 
     if (search.length > 100) {
       return res.status(400).json({

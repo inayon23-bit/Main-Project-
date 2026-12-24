@@ -118,11 +118,29 @@ const getTests = async (req, res) => {
       });
     }
 
-    if (req.query.search) {
-      filter.testName = {
-        $regex: escapeRegex(req.query.search.trim()),
-        $options: "i"
-      };
+    if (req.query.search !== undefined && req.query.search !== "") {
+      if (typeof req.query.search !== "string") {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid search query"
+        });
+      }
+
+      const search = req.query.search.trim();
+
+      if (search.length > 100) {
+        return res.status(400).json({
+          success: false,
+          message: "Search query is too long"
+        });
+      }
+
+      if (search) {
+        filter.testName = {
+          $regex: escapeRegex(search),
+          $options: "i"
+        };
+      }
     }
 
     const tests = await Test.find(filter).sort({ testName: 1 });
