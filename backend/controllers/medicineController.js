@@ -10,14 +10,55 @@ const sameMedicine = (a, b) =>
   normalize(a.genericName) === normalize(b.genericName) &&
   normalize(a.strength) === normalize(b.strength);
 
-const getMedicineData = (body) => ({
-  brandName: String(body.brandName ?? "").trim().replace(/\s+/g, " "),
-  genericName: String(body.genericName ?? "").trim().replace(/\s+/g, " "),
-  strength: String(body.strength ?? "").trim().replace(/\s+/g, " "),
-  dosageForm: body.dosageForm || "other",
-  dosageOptions: Array.isArray(body.dosageOptions) ? body.dosageOptions : [],
-  mealInstructions: Array.isArray(body.mealInstructions) ? body.mealInstructions : [],
-});
+const getMedicineData = (body) => {
+  const reject = (message) => {
+    const error = new Error(message);
+    error.statusCode = 400;
+    throw error;
+  };
+
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    reject("Invalid medicine data.");
+  }
+
+  for (const [field, max] of [
+    ["brandName", 120],
+    ["genericName", 160],
+    ["strength", 80],
+  ]) {
+    if (body[field] !== undefined &&
+        (typeof body[field] !== "string" || body[field].length > max)) {
+      reject("Invalid " + field + ".");
+    }
+  }
+
+  const dosageForm = body.dosageForm ?? "other";
+  const allowedForms = [
+    "tablet", "capsule", "syrup", "cream",
+    "lotion", "shampoo", "injection", "other"
+  ];
+  if (typeof dosageForm !== "string" || !allowedForms.includes(dosageForm)) {
+    reject("Invalid dosage form.");
+  }
+
+  for (const field of ["dosageOptions", "mealInstructions"]) {
+    const value = body[field] ?? [];
+    if (!Array.isArray(value) || value.length > 30 ||
+        value.some(item => typeof item !== "string" ||
+          item.trim().length === 0 || item.length > 80)) {
+      reject("Invalid " + field + ".");
+    }
+  }
+
+  return {
+    brandName: (body.brandName ?? "").trim().replace(/\s+/g, " "),
+    genericName: (body.genericName ?? "").trim().replace(/\s+/g, " "),
+    strength: (body.strength ?? "").trim().replace(/\s+/g, " "),
+    dosageForm,
+    dosageOptions: body.dosageOptions ?? [],
+    mealInstructions: body.mealInstructions ?? [],
+  };
+};
 
 const isAdmin = (req) => req.user?.role === "admin";
 const isDoctor = (req) => req.user?.role === "doctor";
@@ -101,6 +142,9 @@ const submitMedicineSuggestion = async (req, res) => {
       suggestion,
     });
   } catch (error) {
+    if (error.statusCode === 400) {
+      return res.status(400).json({ message: error.message });
+    }
     console.error("submitMedicineSuggestion error:", error);
     return res.status(500).json({ message: "Failed to submit medicine suggestion." });
   }
@@ -126,13 +170,22 @@ const getMedicines = async (req, res) => {
 
     let medicines = await Medicine.find(filter).sort({ brandName: 1 });
 
-    if (req.query.search) {
-      const search = normalize(req.query.search);
-      medicines = medicines.filter((medicine) =>
-        normalize(medicine.brandName).includes(search) ||
-        normalize(medicine.genericName).includes(search) ||
-        normalize(medicine.strength).includes(search)
-      );
+    if (req.query.search !== undefined) {
+      if (
+        typeof req.query.search !== "string" ||
+        req.query.search.trim().length > 100
+      ) {
+        return res.status(400).json({ message: "Invalid search value." });
+      }
+
+      const search = normalize(req.query.search.trim());
+      if (search) {
+        medicines = medicines.filter((medicine) =>
+          normalize(medicine.brandName).includes(search) ||
+          normalize(medicine.genericName).includes(search) ||
+          normalize(medicine.strength).includes(search)
+        );
+      }
     }
 
     return res.status(200).json({ medicines });
@@ -175,6 +228,9 @@ const addMedicine = async (req, res) => {
       medicine,
     });
   } catch (error) {
+    if (error.statusCode === 400) {
+      return res.status(400).json({ message: error.message });
+    }
     console.error("addMedicine error:", error);
 
     if (error.code === 11000) {
@@ -212,6 +268,11 @@ const reviewMedicineSuggestion = async (req, res) => {
     }
 
     const { status, reviewNote } = req.body;
+
+    if (reviewNote !== undefined &&
+        (typeof reviewNote !== "string" || reviewNote.length > 1000)) {
+      return res.status(400).json({ message: "Invalid review note." });
+    }
 
     if (!["approved", "rejected"].includes(status)) {
       return res.status(400).json({ message: "Review status must be approved or rejected." });
@@ -271,6 +332,9 @@ const reviewMedicineSuggestion = async (req, res) => {
       suggestion,
     });
   } catch (error) {
+    if (error.statusCode === 400) {
+      return res.status(400).json({ message: error.message });
+    }
     console.error("reviewMedicineSuggestion error:", error);
 
     if (error.code === 11000) {
@@ -323,6 +387,9 @@ const editMedicine = async (req, res) => {
       medicine,
     });
   } catch (error) {
+    if (error.statusCode === 400) {
+      return res.status(400).json({ message: error.message });
+    }
     console.error("editMedicine error:", error);
 
     if (error.code === 11000) {
