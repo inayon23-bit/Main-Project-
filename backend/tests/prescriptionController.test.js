@@ -227,6 +227,46 @@ async function main() {
 
     console.log("INVALID MEDICINE LIST BLOCK: PASS");
 
+    // Prescription input size and suggestion validation tests
+    const baseInput = {
+      patientId: String(patient._id),
+      visitId: String(visit._id),
+      visitType: "new",
+      medicines: []
+    };
+
+    const invalidInputs = [
+      ["MEDICINE COUNT LIMIT", { medicines: Array(51).fill({ name: "Test" }) }],
+      ["INVESTIGATION COUNT LIMIT", { investigations: Array(31).fill("CBC") }],
+      ["INVESTIGATION TEXT LIMIT", { investigations: ["A".repeat(161)] }],
+      ["MEDICINE NAME LIMIT", { medicines: [{ name: "A".repeat(121) }] }],
+      ["GENERIC NAME LIMIT", { medicines: [{ name: "Test", genericName: "A".repeat(161) }] }],
+      ["STRENGTH LIMIT", { medicines: [{ name: "Test", strength: "A".repeat(81) }] }],
+      ["DOSAGE LIMIT", { medicines: [{ name: "Test", dosage: "A".repeat(81) }] }],
+      ["DURATION LIMIT", { medicines: [{ name: "Test", duration: "A".repeat(81) }] }],
+      ["INSTRUCTION LIMIT", { medicines: [{ name: "Test", instruction: "A".repeat(501) }] }],
+      ["USAGE INSTRUCTION LIMIT", { medicines: [{ name: "Test", usageInstruction: "A".repeat(501) }] }],
+      ["DOSAGE OPTIONS TYPE", { medicines: [{ name: "Test", isNew: true, dosageOptions: "wrong" }] }],
+      ["DOSAGE OPTIONS COUNT", { medicines: [{ name: "Test", isNew: true, dosageOptions: Array(31).fill("1+0+1") }] }],
+      ["DOSAGE OPTIONS ITEM", { medicines: [{ name: "Test", isNew: true, dosageOptions: ["A".repeat(81)] }] }],
+      ["MEAL INSTRUCTIONS TYPE", { medicines: [{ name: "Test", isNew: true, mealInstructions: "wrong" }] }],
+      ["MEAL INSTRUCTIONS COUNT", { medicines: [{ name: "Test", isNew: true, mealInstructions: Array(31).fill("after-meal") }] }],
+      ["MEAL INSTRUCTIONS ITEM", { medicines: [{ name: "Test", isNew: true, mealInstructions: ["A".repeat(81)] }] }]
+    ];
+
+    for (const [label, fields] of invalidInputs) {
+      result = await createRequest(
+        { ...baseInput, ...fields },
+        doctorUser
+      );
+
+      if (result.statusCode !== 400) {
+        throw new Error(`${label} was not rejected: HTTP ${result.statusCode}`);
+      }
+
+      console.log(`${label}: PASS`);
+    }
+
     // Follow-up validation tests
     for (const invalidDays of [0, -1, 366, 1.5]) {
       result = await createRequest(

@@ -70,10 +70,10 @@ const createPrescription = async (req, res) => {
       });
     }
 
-    if (!Array.isArray(medicines)) {
+    if (!Array.isArray(medicines) || medicines.length > 50) {
       return res.status(400).json({
         success: false,
-        message: "Medicines must be provided as a list"
+        message: "Medicines must be a list containing at most 50 items"
       });
     }
 
@@ -91,7 +91,8 @@ const createPrescription = async (req, res) => {
       investigations !== undefined &&
       (
         !Array.isArray(investigations) ||
-        investigations.some(item => !isString(item))
+        investigations.length > 30 ||
+        investigations.some(item => !isString(item) || item.length > 160)
       )
     ) {
       return res.status(400).json({
@@ -139,7 +140,8 @@ const createPrescription = async (req, res) => {
         typeof medicine !== "object" ||
         Array.isArray(medicine) ||
         !isString(medicine.name) ||
-        !medicine.name.trim()
+        !medicine.name.trim() ||
+        medicine.name.length > 120
       ) {
         return res.status(400).json({
           success: false,
@@ -147,24 +149,47 @@ const createPrescription = async (req, res) => {
         });
       }
 
-      const textFields = [
-        "genericName",
-        "strength",
-        "dosage",
-        "duration",
-        "instruction",
-        "usageInstruction"
-      ];
+      const textFieldLimits = {
+        genericName: 160,
+        strength: 80,
+        dosage: 80,
+        duration: 80,
+        instruction: 500,
+        usageInstruction: 500
+      };
 
-      for (const field of textFields) {
+      for (const [field, maxLength] of Object.entries(textFieldLimits)) {
         if (
           medicine[field] !== undefined &&
-          !isString(medicine[field])
+          (!isString(medicine[field]) || medicine[field].length > maxLength)
         ) {
           return res.status(400).json({
             success: false,
             message: `Invalid medicine field: ${field}`
           });
+        }
+      }
+
+      if (medicine.isNew === true) {
+        for (const field of ["dosageOptions", "mealInstructions"]) {
+          const values = medicine[field];
+
+          if (
+            values !== undefined &&
+            values !== null &&
+            (
+              !Array.isArray(values) ||
+              values.length > 30 ||
+              values.some(item =>
+                !isString(item) || !item.trim() || item.length > 80
+              )
+            )
+          ) {
+            return res.status(400).json({
+              success: false,
+              message: `Invalid medicine suggestion field: ${field}`
+            });
+          }
         }
       }
 
