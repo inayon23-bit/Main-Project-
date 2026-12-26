@@ -369,6 +369,31 @@ const createHub = async (req, res) => {
     const cleanUsername = username.trim().toLowerCase();
     const cleanLocation = location ? location.trim() : "";
 
+    const hubFieldLimits = {
+      name: 120,
+      address: 300,
+      location: 120,
+      contactNumber: 30,
+      username: 50
+    };
+
+    const hubValues = {
+      name: cleanName,
+      address: cleanAddress,
+      location: cleanLocation,
+      contactNumber: cleanContactNumber,
+      username: cleanUsername
+    };
+
+    for (const [field, maxLength] of Object.entries(hubFieldLimits)) {
+      if (hubValues[field].length > maxLength) {
+        return res.status(400).json({
+          success: false,
+          message: `${field} cannot exceed ${maxLength} characters`
+        });
+      }
+    }
+
     if (password.length < 8 || password.length > 128) {
       return res.status(400).json({
         success: false,
@@ -470,6 +495,12 @@ const updateHub = async (req, res) => {
     ];
 
     const updates = {};
+    const hubFieldLimits = {
+      name: 120,
+      address: 300,
+      location: 120,
+      contactNumber: 30
+    };
 
     for (const field of allowedFields) {
       if (req.body?.[field] !== undefined) {
@@ -483,7 +514,16 @@ const updateHub = async (req, res) => {
           });
         }
 
-        updates[field] = req.body[field].trim();
+        const cleanValue = req.body[field].trim();
+
+        if (cleanValue.length > hubFieldLimits[field]) {
+          return res.status(400).json({
+            success: false,
+            message: `${field} cannot exceed ${hubFieldLimits[field]} characters`
+          });
+        }
+
+        updates[field] = cleanValue;
       }
     }
 

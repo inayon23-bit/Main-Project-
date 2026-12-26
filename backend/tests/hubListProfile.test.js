@@ -103,6 +103,44 @@ async function main() {
     }
     console.log("HUB PROFILE UPDATE: PASS");
 
+    const oversizedUpdateCases = [
+      ["NAME", "name", "N".repeat(121)],
+      ["ADDRESS", "address", "A".repeat(301)],
+      ["LOCATION", "location", "L".repeat(121)],
+      ["CONTACT NUMBER", "contactNumber", "1".repeat(31)]
+    ];
+
+    for (const [label, field, value] of oversizedUpdateCases) {
+      const oversizedRes = mockResponse();
+
+      await updateHub(
+        {
+          params: { hubId: String(hub._id) },
+          body: { [field]: value }
+        },
+        oversizedRes
+      );
+
+      if (oversizedRes.statusCode !== 400) {
+        throw new Error(`${label} oversized update was not blocked`);
+      }
+
+      console.log(`OVERSIZED UPDATE ${label} BLOCK: PASS`);
+    }
+
+    const unchangedHub = await Hub.findById(hub._id);
+
+    if (
+      unchangedHub.name !== "TEST Hub Updated" ||
+      unchangedHub.address !== "Updated Address" ||
+      unchangedHub.location !== "Updated Location" ||
+      unchangedHub.contactNumber !== "000000002"
+    ) {
+      throw new Error("Oversized update modified Hub data");
+    }
+
+    console.log("OVERSIZED UPDATE DATA PRESERVATION: PASS");
+
     const passwordCheck = await Hub.findById(hub._id).select("+password");
 
     if (!(await bcrypt.compare("HubPassword123", passwordCheck.password))) {

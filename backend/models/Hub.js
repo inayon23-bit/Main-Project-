@@ -6,22 +6,26 @@ const hubSchema = new mongoose.Schema(
     name: {
       type: String,
       required: true,
-      trim: true
+      trim: true,
+      maxlength: 120
     },
 
     address: {
       type: String,
-      required: true
+      required: true,
+      maxlength: 300
     },
 
     location: {
       type: String,
-      default: ""
+      default: "",
+      maxlength: 120
     },
 
     contactNumber: {
       type: String,
-      required: true
+      required: true,
+      maxlength: 30
     },
 
     username: {
@@ -29,7 +33,8 @@ const hubSchema = new mongoose.Schema(
       required: true,
       unique: true,
       lowercase: true,
-      trim: true
+      trim: true,
+      maxlength: 50
     },
 
     password: {

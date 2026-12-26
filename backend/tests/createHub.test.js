@@ -134,6 +134,40 @@ async function main() {
     }
     console.log("SHORT PASSWORD BLOCK: PASS");
 
+
+    const oversizedCases = [
+      ["NAME", "name", "N".repeat(121)],
+      ["ADDRESS", "address", "A".repeat(301)],
+      ["LOCATION", "location", "L".repeat(121)],
+      ["CONTACT NUMBER", "contactNumber", "1".repeat(31)],
+      ["USERNAME", "username", `u${"x".repeat(50)}`]
+    ];
+
+    for (const [label, field, value] of oversizedCases) {
+      const candidate = {
+        name: "Oversized Test Hub",
+        address: "TEST Address",
+        location: "TEST Location",
+        contactNumber: "000000006",
+        username: `oversize_${field}_${suffix}`,
+        password: "TestPassword123"
+      };
+      candidate[field] = value;
+
+      const result = await call(candidate);
+
+      if (result.statusCode === 201) {
+        await Hub.deleteOne({
+          username: candidate.username.trim().toLowerCase()
+        });
+      }
+
+      if (result.statusCode !== 400) {
+        throw new Error(`${label} maximum length was not enforced`);
+      }
+      console.log(`OVERSIZED ${label} BLOCK: PASS`);
+    }
+
     console.log("FINAL RESULT: ALL CREATE HUB TESTS PASSED");
   } catch (error) {
     console.error("TEST FAILED:", error.message);
