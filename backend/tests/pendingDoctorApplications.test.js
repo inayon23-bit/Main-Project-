@@ -124,12 +124,20 @@ async function main() {
       !listed.degree ||
       !listed.bmdcNumber ||
       !listed.email ||
-      !listed.nidDocument ||
-      !listed.bmdcCertificate
+      !listed.nidVerification ||
+      !listed.bmdcVerification
     ) {
       throw new Error("Required application information missing");
     }
+
+    if (
+      Object.prototype.hasOwnProperty.call(listed, "nidDocument") ||
+      Object.prototype.hasOwnProperty.call(listed, "bmdcCertificate")
+    ) {
+      throw new Error("Raw document storage details exposed");
+    }
     console.log("DOCTOR APPLICATION DETAILS: PASS");
+    console.log("RAW DOCUMENT STORAGE DETAILS PROTECTION: PASS");
 
     console.log("FINAL RESULT: ALL PENDING APPLICATION TESTS PASSED");
 
