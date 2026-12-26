@@ -251,6 +251,40 @@ const run = async () => {
 
     if (body.patient?._id) createdPatients.push(body.patient._id);
 
+
+    // Pagination and search HTTP validation
+    const invalidListQueries = [
+      ["PAGE REPEATED VALUE BLOCK", "?page=1&page=2"],
+      ["LIMIT REPEATED VALUE BLOCK", "?limit=10&limit=20"],
+      ["EXCESSIVE PAGINATION OFFSET BLOCK", "?page=50002&limit=20"],
+      ["SEARCH REPEATED VALUE BLOCK", "?q=Patient&q=Other"],
+      ["SEARCH 101 CHARACTER LIMIT BLOCK", `?q=${"A".repeat(101)}`]
+    ];
+
+    for (const [label, query] of invalidListQueries) {
+      response = await request(
+        `/api/patients${query}`,
+        token(hubA._id, "hub")
+      );
+      body = await response.json();
+      check(response.status === 400, label);
+    }
+
+    response = await request(
+      "/api/patients?page=1&limit=1&q=Patient%20A",
+      token(hubA._id, "hub")
+    );
+    body = await response.json();
+
+    check(
+      response.status === 200 &&
+      body.page === 1 &&
+      body.limit === 1 &&
+      body.patients?.length === 1 &&
+      body.patients[0].patientId === patientA.patientId,
+      "VALID PAGINATION AND SEARCH HTTP REQUEST"
+    );
+
     console.log("FINAL RESULT: PATIENT ACCESS CONTROL HTTP TESTS PASSED");
 
   } catch (error) {
