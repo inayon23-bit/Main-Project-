@@ -1,5 +1,6 @@
 const bcrypt = require("bcryptjs");
 const Doctor = require("../models/Doctor");
+const { recordAuditLog } = require("../services/auditLogService");
 
 const {
   uploadDoctorSignatureImage
@@ -161,6 +162,14 @@ const updateDoctorProfile = async (req, res) => {
       });
     }
 
+    await recordAuditLog({
+      req,
+      action: "DOCTOR_PROFILE_UPDATED",
+      description: "Doctor profile updated",
+      targetType: "doctor",
+      targetId: doctor._id
+    });
+
     return res.status(200).json({
       success: true,
       message: "Profile updated successfully",
@@ -210,6 +219,14 @@ const uploadDoctorSignature = async (req, res) => {
     doctor.signatureFile = uploadedSignature;
 
     await doctor.save();
+
+    await recordAuditLog({
+      req,
+      action: "DOCTOR_SIGNATURE_UPLOADED",
+      description: "Doctor signature uploaded",
+      targetType: "doctor",
+      targetId: doctor._id
+    });
 
     return res.status(200).json({
       success: true,
@@ -285,6 +302,14 @@ const changeDoctorPassword = async (req, res) => {
     doctor.password = await bcrypt.hash(newPassword, 12);
 
     await doctor.save();
+
+    await recordAuditLog({
+      req,
+      action: "DOCTOR_PASSWORD_CHANGED",
+      description: "Doctor password changed",
+      targetType: "doctor",
+      targetId: doctor._id
+    });
 
     return res.status(200).json({
       success: true,

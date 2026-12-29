@@ -7,6 +7,7 @@ const { createTemporaryAccessUrl } = require("../services/storage/storageService
 const Hub = require("../models/Hub");
 const Patient = require("../models/Patient");
 const Prescription = require("../models/Prescription");
+const { recordAuditLog } = require("../services/auditLogService");
 
 // Admin Dashboard Statistics
 const getDashboardStats = async (req, res) => {
@@ -245,6 +246,14 @@ const verifyDoctorDocument = async (req, res) => {
 
     await doctor.save();
 
+    await recordAuditLog({
+      req,
+      action: "DOCTOR_DOCUMENT_VERIFICATION",
+      description: `${documentType} ${status}`,
+      targetType: "doctor",
+      targetId: doctor._id
+    });
+
     return res.status(200).json({
       success: true,
       message: "Document verification updated",
@@ -300,6 +309,14 @@ const reviewDoctorApplication = async (req, res) => {
     doctor.isActive = status === "approved";
 
     await doctor.save();
+
+    await recordAuditLog({
+      req,
+      action: "DOCTOR_APPLICATION_REVIEW",
+      description: `Doctor application ${status}`,
+      targetType: "doctor",
+      targetId: doctor._id
+    });
 
     return res.status(200).json({
       success: true,
@@ -421,6 +438,14 @@ const createHub = async (req, res) => {
       contactNumber: cleanContactNumber,
       username: cleanUsername,
       password: hashedPassword
+    });
+
+    await recordAuditLog({
+      req,
+      action: "HUB_CREATED",
+      description: "New Hub created",
+      targetType: "hub",
+      targetId: hub._id
     });
 
     return res.status(201).json({
@@ -547,6 +572,14 @@ const updateHub = async (req, res) => {
       });
     }
 
+    await recordAuditLog({
+      req,
+      action: "HUB_INFORMATION_UPDATED",
+      description: "Hub information updated",
+      targetType: "hub",
+      targetId: hub._id
+    });
+
     return res.status(200).json({
       success: true,
       message: "Hub information updated successfully",
@@ -598,6 +631,14 @@ const resetHubPassword = async (req, res) => {
     hub.password = await bcrypt.hash(newPassword, 12);
     await hub.save();
 
+    await recordAuditLog({
+      req,
+      action: "HUB_PASSWORD_RESET",
+      description: "Hub password reset",
+      targetType: "hub",
+      targetId: hub._id
+    });
+
     return res.status(200).json({
       success: true,
       message: "Hub password reset successfully"
@@ -644,6 +685,14 @@ const toggleHubStatus = async (req, res) => {
         message: "Hub not found"
       });
     }
+
+    await recordAuditLog({
+      req,
+      action: "HUB_STATUS_CHANGED",
+      description: `Hub ${isActive ? "activated" : "deactivated"}`,
+      targetType: "hub",
+      targetId: hub._id
+    });
 
     return res.status(200).json({
       success: true,

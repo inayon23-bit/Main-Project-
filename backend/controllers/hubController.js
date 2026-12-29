@@ -1,5 +1,6 @@
 const Hub = require("../models/Hub");
 const Prescription = require("../models/Prescription");
+const { recordAuditLog } = require("../services/auditLogService");
 
 const getHubProfile = async (req, res) => {
   try {
@@ -99,6 +100,14 @@ const updateHubProfile = async (req, res) => {
     }
 
     await hub.save();
+
+    await recordAuditLog({
+      req,
+      action: "HUB_PROFILE_UPDATED",
+      description: "Hub profile updated",
+      targetType: "hub",
+      targetId: hub._id
+    });
 
     return res.status(200).json({
       success: true,
