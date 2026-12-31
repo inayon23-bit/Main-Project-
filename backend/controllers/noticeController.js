@@ -1,4 +1,5 @@
 
+const mongoose = require("mongoose");
 const Notice = require("../models/Notice");
 
 // Website-এর সবাই প্রকাশিত Notice দেখতে পারবেন
@@ -6,11 +7,13 @@ const getPublishedNotices = async (req, res) => {
   try {
     const notices = await Notice.find({
       isPublished: true,
-      $or: [
-        { expiresAt: null },
-        { expiresAt: { $gt: new Date() } }
+      isActive: true,
+      $and: [
+        { $or: [{ startsAt: null }, { startsAt: { $lte: new Date() } }] },
+        { $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] }
       ]
-    }).sort({ publishedAt: -1, createdAt: -1 });
+    }).select("_id title message publishedAt startsAt expiresAt createdAt")
+      .sort({ publishedAt: -1, createdAt: -1 });
 
     return res.status(200).json({
       success: true,
@@ -46,7 +49,7 @@ const getAllNotices = async (req, res) => {
 // Admin নতুন Notice তৈরি করবেন
 const createNotice = async (req, res) => {
   try {
-    const { title, message, isPublished, expiresAt } = req.body;
+    const { title, message, isPublished, isActive, startsAt, expiresAt } = req.body;
 
     if (
       typeof title !== "string" ||
@@ -58,6 +61,18 @@ const createNotice = async (req, res) => {
         success: false,
         message: "Notice title and message are required"
       });
+    }
+
+    if (isActive !== undefined && typeof isActive !== "boolean") {
+      return res.status(400).json({ success: false, message: "isActive must be true or false" });
+    }
+
+    let startDate = null;
+    if (startsAt !== undefined && startsAt !== null && startsAt !== "") {
+      startDate = new Date(startsAt);
+      if (Number.isNaN(startDate.getTime())) {
+        return res.status(400).json({ success: false, message: "Invalid start date" });
+      }
     }
 
     let expiryDate = null;
@@ -79,7 +94,9 @@ const createNotice = async (req, res) => {
       title: title.trim(),
       message: message.trim(),
       isPublished: publish,
+      isActive: isActive !== false,
       publishedAt: publish ? new Date() : null,
+      startsAt: startDate,
       expiresAt: expiryDate,
       createdBy: req.user.id || req.user._id
     });
@@ -100,6 +117,10 @@ const createNotice = async (req, res) => {
 // Admin Notice পরিবর্তন করবেন
 const updateNotice = async (req, res) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid notice ID" });
+    }
+
     const notice = await Notice.findById(req.params.id);
 
     if (!notice) {
@@ -109,7 +130,7 @@ const updateNotice = async (req, res) => {
       });
     }
 
-    const { title, message, isPublished, expiresAt } = req.body;
+    const { title, message, isPublished, isActive, startsAt, expiresAt } = req.body;
 
     if (title !== undefined) {
       if (typeof title !== "string" || !title.trim()) {
@@ -150,6 +171,25 @@ const updateNotice = async (req, res) => {
       notice.isPublished = isPublished;
     }
 
+    if (isActive !== undefined) {
+      if (typeof isActive !== "boolean") {
+        return res.status(400).json({ success: false, message: "isActive must be true or false" });
+      }
+      notice.isActive = isActive;
+    }
+
+    if (startsAt !== undefined) {
+      if (startsAt === null || startsAt === "") {
+        notice.startsAt = null;
+      } else {
+        const startDate = new Date(startsAt);
+        if (Number.isNaN(startDate.getTime())) {
+          return res.status(400).json({ success: false, message: "Invalid start date" });
+        }
+        notice.startsAt = startDate;
+      }
+    }
+
     if (expiresAt !== undefined) {
       if (expiresAt === null || expiresAt === "") {
         notice.expiresAt = null;
@@ -185,6 +225,10 @@ const updateNotice = async (req, res) => {
 // Admin Notice মুছে ফেলবেন
 const deleteNotice = async (req, res) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid notice ID" });
+    }
+
     const notice = await Notice.findByIdAndDelete(req.params.id);
 
     if (!notice) {
