@@ -19,6 +19,16 @@ const noticeSchema = new mongoose.Schema(
       default: false
     },
 
+    isActive: {
+      type: Boolean,
+      default: true
+    },
+
+    startsAt: {
+      type: Date,
+      default: null
+    },
+
     publishedAt: {
       type: Date,
       default: null
