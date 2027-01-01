@@ -129,6 +129,9 @@ app.use(cors({
 
 app.use(express.json());
 
+// Serve the public Homepage and frontend assets.
+app.use(express.static(path.join(__dirname, "../frontend")));
+
 // Home Route
 app.get("/", (req, res) => {
   res.json({
