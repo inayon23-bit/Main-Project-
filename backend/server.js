@@ -18,6 +18,7 @@ const {
 // Route Imports
 const authRoutes = require("./routes/authRoutes");
 const noticeRoutes = require("./routes/noticeRoutes");
+const siteContactRoutes = require("./routes/siteContactRoutes");
 const medicineRoutes = require("./routes/medicineRoutes");
 const testRoutes = require("./routes/testRoutes");
 const patientRoutes = require("./routes/patientRoutes");
@@ -152,6 +153,7 @@ app.get("/api/health", (req, res) => {
 // API Routes
 app.use("/api/auth", authRoutes);
 app.use("/api/notices", noticeRoutes);
+app.use("/api/site-contact", siteContactRoutes);
 app.use("/api/medicines", medicineRoutes);
 app.use("/api/tests", testRoutes);
 app.use("/api/patients", patientRoutes);
